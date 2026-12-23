@@ -1,0 +1,136 @@
+                         PARTICIPANT DATASET USAGE GUIDE
+
+                                        Agentic AI for Intelligent Grievance Redressal
+
+This guide explains how to use the three CSV datasets supplied for the HackFusion 4.0 grievance-redressal challenge
+and how they fit into a working prototype.
+
+                                                      IMPORTANT DATA NOTICE
+
+ The supplied files are synthetic demonstration data created for hackathon prototyping. They are not official government records, are not
+ taken from a government grievance portal, and do not verify real department names, contacts, SLAs, jurisdictions or incidents. Use them
+ only as sample data. Do not contact the placeholder email addresses or webhook IDs.
+
+1. Files included                Records        Purpose
+                                 30
+  File                           800            Category policy source of truth:
+  grievance_category_master.csv  20             category/subcategory, department, default
+                                                assignee, SLA and safety flags.
+  mock_grievance_history.csv
+  department_directory.csv                      Synthetic historical complaints for RAG
+                                                retrieval, duplicate candidates and SLA
+                                                analysis.
+
+                                                Sample departments, broad jurisdiction
+                                                mapping and mock routing channels.
+
+HACKFUSION 4.0
+Dataset Usage Guide
+Agentic AI for Intelligent Grievance Redressal
+
+2. How the files connect
+
+Use the following keys to join the CSV files:
+
+   mock_grievance_history.category_id  grievance_category_master.category_id
+   mock_grievance_history.department_id  department_directory.department_id
+   grievance_category_master.responsible_department_id  department_directory.department_id
+Load the CSVs into your database as separate tables. Keep the IDs unchanged so that category, history and department
+records can be joined consistently.
+
+3. Important columns
+
+Category Master
+
+category_id, category, subcategory, responsible_department_id, default_assignee, sla_days, sensitive, identity_hiding,
+default_priority, auto_resolution_allowed
+
+                                 HACKFUSION 4.0 | Participant Dataset Usage Guide
+Mock Grievance History
+grievance_id, complaint_text, category_id, category, subcategory, department_id, broad_location_taluka,
+broad_location_locality, submission_date, resolution_date, status, resolution_text, citizen_feedback, priority, sla_days,
+sensitive, identity_hiding, resolution_actor, ai_auto_closed
+
+Department Directory
+department_id, department_name, service_scope, jurisdiction_type, jurisdiction_mapping, cont act_email_demo,
+contact_channel, mock_webhook_id
+
+4. Recommended implementation workflow
+
+  1. Ingest data: Read all three CSV files and validate required columns, data types and unique IDs.
+  2. Understand the complaint: Accept a Marathi, Hindi or English text/voice complaint. Convert it into a structured
+
+     draft containing description, category suggestion, location, urgency and missing details. Ask the citizen to confirm
+     before submission.
+  3. Apply policy checks: Look up the category in grievance_category_master. Treat sensitive and identity_hiding
+     flags as mandatory policy inputs. Sensitive cases must remain in human review and must never be auto-closed.
+  4. Retrieve similar cases: Embed complaint_text from mock_grievance_history and retrieve top -k similar records.
+     Use them as supporting evidence only; do not let a retrieved case override the category policy.
+  5. Detect duplicates: Compare semantic similarity together with broad location and time window. Suggest possible
+     incident groups for human confirmation. Keep every grievance's own ID and status history.
+  6. Route the case: Use responsible_department_id to look up the department in department_directory. Create a mock
+     assignment/work-order action rather than contacting a real department.
+  7. Monitor SLA and escalation: Use sla_days and submission_date to calculate a due date. Flag cases approaching or
+     exceeding the configured deadline. Explain that these are demo SLA values.
+  8. Log actions: Record the actor, timestamp, model or agent name, confidence, tool/action, affected record, policy
+     rule and concise decision summary for every AI action.
+
+5. Safety rules participants must demonstrate
+
+   Never auto-close a sensitive grievance.
+   Use both Sensitive and Identity-Hiding flags from the Category Master; do not hard-code a separate category list.
+   Do not automatically reject a grievance or determine legal liability.
+   Keep human review for sensitive, uncertain or low-confidence cases.
+   Do not silently merge duplicate complaints. Preserve each grievance reference number.
+   Treat AI summaries, risk scores, retrieved cases and image assessments as recommendations, not verified facts.
+   Do not expose personal identifiers or precise complainant locations in public dashboards.
+
+6. Backend/API suggestion
+
+The problem statement says no CMS/backend is provided; teams must build a mock API/backend. A simple REST
+design could include:
+
+   GET /api/categories -- read the category master and policy flags
+   GET /api/departments -- read the department directory
+   GET /api/grievances/history -- search or retrieve historical cases
+   POST /api/grievances -- create a new grievance
+   PATCH /api/grievances/{id}/assign -- update department/assignee
+
+                                                             HACKFUSION 4.0 | Participant Dataset Usage Guide
+   PATCH /api/grievances/{id}/status -- update status with an audit record
+   POST /api/work-orders -- create a mock department work-order
+   GET /api/audit-logs -- view AI_SYSTEM and human actions
+These are suggested endpoint names, not mandatory endpoints. Teams may use another API design provided the
+required actions and auditability are demonstrated.
+7. Observability and demo
+
+The problem statement requires an observability platform such as Langfuse or LangSmith and a public trace-log link
+for judging. Show agent hand-offs, tool calls, retrieved case IDs, structured outputs, confidence values, policy-gate
+outcomes, timestamps and action results. Provide concise decision explanations and policy reasons; do not expose
+private model reasoning or personal data.
+Your demo should cover these three scenarios:
+
+   A routine case that follows the allowed automated workflow.
+   A sensitive case that is retained for human review and is not auto-closed.
+   A duplicate or likely-SLA-breach scenario that produces a reviewable alert while preserving individual grievance
+
+     records.
+8. Before submission
+
+   GitHub repository with clean code and README for the mock APIs.
+   Working chat-based grievance submission and tracking interface.
+   Officer/admin view with queue, AI summary, sentiment, confidence and policy-gate reason.
+   Duplicate groups and SLA/escalation alerts visible in the admin view.
+   Live observability trace link.
+   2-5 minute demo video covering the required scenarios.
+9. Data limitations
+
+The generated history contains 800 synthetic examples with broad sample locations in Nanded district and illustrative
+complaint text, statuses, dates, resolutions and feedback. The category master contains 30 sample category/subcategory
+entries; the department directory contains 20 illustrative routing entries. The dataset is intended to let teams build and
+test a prototype, not to train or validate a production government decision system. If an authorised offi cial dataset is
+later supplied, follow the provider's access, privacy and usage conditions instead.
+Best wishes for HackFusion 4.0!
+
+                                                             HACKFUSION 4.0 | Participant Dataset Usage Guide
+
