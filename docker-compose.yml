@@ -1,0 +1,29 @@
+# Local-only development stack. All ports are bound to 127.0.0.1, so nothing
+# is reachable from other machines on the network.
+name: hackfusion
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: hackfusion-db
+    environment:
+      POSTGRES_USER: hackfusion
+      POSTGRES_PASSWORD: hackfusion
+      POSTGRES_DB: hackfusion
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hackfusion -d hackfusion"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Added in later phases:
+  #   n8n     -> mock department webhooks (MOCK-WEBHOOK-Dxxx)
+  #   mailpit -> local email inbox for notifications
+
+volumes:
+  pgdata:

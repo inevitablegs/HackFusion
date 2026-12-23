@@ -1,0 +1,5 @@
+# Local embedding model (multilingual-e5-small by default). The CPU build of torch keeps the install small;
+# speech-to-text (faster-whisper) uses the GPU separately in a later phase.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+sentence-transformers>=3.0

@@ -1,0 +1,331 @@
+"""Grievance routes.
+
+Official (guide PDF):  GET /api/grievances/history · POST /api/grievances
+                       PATCH /api/grievances/{id}/assign · PATCH /api/grievances/{id}/status
+Added:                 GET /api/grievances · GET /api/grievances/{id}
+"""
+
+import logging
+from datetime import timedelta
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from sqlalchemy import func
+from sqlmodel import Session, select
+
+from app import audit, lifecycle, policy
+from app.config import get_settings
+from app.db import get_session, next_id, utcnow
+from app.models import Category, Citizen, Department, Grievance, GrievanceEvent, HistoryCase
+from app.schemas import (
+    ActorFields, AssignIn, CitizenOut, EventOut, GrievanceCreate, GrievanceList, GrievanceOut,
+    HistoryCaseOut, HistorySearchOut, SlaOut, StatusIn,
+)
+from app.services import embeddings
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/api", tags=["grievances"])
+
+Role = Literal["public", "officer"]
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def get_grievance_or_404(session: Session, id: str) -> Grievance:
+    g = session.get(Grievance, id)
+    if not g:
+        raise HTTPException(404, f"Grievance {id} not found")
+    return g
+
+
+def _mask_phone(p: str | None) -> str | None:
+    return None if not p else ("•" * max(len(p) - 4, 0)) + p[-4:]
+
+
+def _mask_email(e: str | None) -> str | None:
+    if not e or "@" not in e:
+        return None
+    user, domain = e.split("@", 1)
+    return f"{user[:1]}•••@{domain}"
+
+
+def _initials(n: str | None) -> str | None:
+    return None if not n else " ".join(part[:1] + "." for part in n.split())
+
+
+def citizen_view(c: Citizen | None, g: Grievance, role: Role) -> CitizenOut | None:
+    """Identity-hiding cases: hidden from everyone except officers. Others: partly masked in public views."""
+    if c is None:
+        return None
+    if role == "officer":
+        return CitizenOut(id=c.id, name=c.name, phone=c.phone, email=c.email, masked=False)
+    if g.identity_hiding:
+        return CitizenOut(id=None, name=None, phone=None, email=None, masked=True)
+    return CitizenOut(id=c.id, name=_initials(c.name), phone=_mask_phone(c.phone), email=_mask_email(c.email), masked=True)
+
+
+def to_out(session: Session, g: Grievance, role: Role, with_events: bool = False) -> GrievanceOut:
+    cat = session.get(Category, g.category_id)
+    dept = session.get(Department, g.department_id)
+    citizen = session.get(Citizen, g.citizen_id) if g.citizen_id else None
+    now = utcnow()
+    open_case = g.status not in ("Resolved", "Closed")
+    end = now if open_case else (g.resolved_at or g.closed_at or now)
+    events = []
+    if with_events:
+        events = [EventOut.model_validate(e) for e in session.exec(
+            select(GrievanceEvent).where(GrievanceEvent.grievance_id == g.id).order_by(GrievanceEvent.id)
+        ).all()]
+    return GrievanceOut(
+        id=g.id, status=g.status, original_text=g.original_text, language=g.language,
+        description_en=g.description_en, category_id=g.category_id, category=cat.category,
+        subcategory=cat.subcategory, department_id=g.department_id, department_name=dept.department_name,
+        assignee=g.assignee, taluka=g.taluka, locality=g.locality, priority=g.priority,
+        priority_score=g.priority_score, urgency=g.urgency, sentiment=g.sentiment,
+        ai_confidence=g.ai_confidence, policy_decision=g.policy_decision, policy_rule=g.policy_rule,
+        sensitive=g.sensitive, identity_hiding=g.identity_hiding, incident_group_id=g.incident_group_id,
+        submitted_at=g.submitted_at, resolved_at=g.resolved_at, closed_at=g.closed_at,
+        resolution_actor=g.resolution_actor, resolution_text=g.resolution_text, reopen_count=g.reopen_count,
+        sla=SlaOut(
+            sla_days=cat.sla_days, due_at=g.due_at,
+            hours_remaining=round((g.due_at - now).total_seconds() / 3600, 1),
+            breached=end > g.due_at,
+        ),
+        citizen=citizen_view(citizen, g, role),
+        events=events,
+    )
+
+
+def _history_out(h: HistoryCase, similarity: float | None = None) -> HistoryCaseOut:
+    days = (h.resolution_date - h.submission_date).days if h.resolution_date else None
+    return HistoryCaseOut.model_validate(h).model_copy(update={
+        "resolution_days": days,
+        "sla_breached": (days > h.sla_days) if days is not None else None,
+        "similarity": round(similarity, 4) if similarity is not None else None,
+    })
+
+
+def _add_event(session: Session, g: Grievance, frm: str | None, to: str, actor: str, note: str | None = None) -> None:
+    session.add(GrievanceEvent(grievance_id=g.id, from_status=frm, to_status=to, actor=actor, note=note))
+
+
+# ---------------------------------------------------------------- history (RAG)
+
+
+@router.get(
+    "/grievances/history", response_model=HistorySearchOut,
+    summary="Search or retrieve historical cases",
+    description="With `q`: semantic top-k search (multilingual). Without `q`: filtered list.",
+)
+def search_history(
+    q: str | None = Query(None, max_length=2000),
+    k: int = Query(5, ge=1, le=50),
+    category_id: str | None = None,
+    taluka: str | None = None,
+    status: str | None = None,
+    sensitive: bool | None = None,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+):
+    filters = []
+    if category_id:
+        filters.append(HistoryCase.category_id == category_id)
+    if taluka:
+        filters.append(HistoryCase.broad_location_taluka == taluka)
+    if status:
+        filters.append(HistoryCase.status == status)
+    if sensitive is not None:
+        filters.append(HistoryCase.sensitive == sensitive)
+
+    if q:
+        embedded = session.exec(
+            select(func.count()).select_from(HistoryCase).where(HistoryCase.embedding.is_not(None))
+        ).one()
+        if not embedded:
+            raise HTTPException(503, "History is not embedded yet. Run: python -m scripts.embed_history")
+        try:
+            vec = embeddings.embed_one(q, "query")
+        except embeddings.EmbeddingsUnavailable as e:
+            raise HTTPException(503, str(e)) from e
+        dist = HistoryCase.embedding.cosine_distance(vec).label("dist")
+        rows = session.exec(
+            select(HistoryCase, dist).where(HistoryCase.embedding.is_not(None), *filters).order_by(dist).limit(k)
+        ).all()
+        items = [_history_out(h, 1 - d) for h, d in rows]
+        return HistorySearchOut(mode="semantic", total=len(items), items=items)
+
+    total = session.exec(select(func.count()).select_from(HistoryCase).where(*filters)).one()
+    rows = session.exec(
+        select(HistoryCase).where(*filters).order_by(HistoryCase.grievance_id).offset(offset).limit(limit)
+    ).all()
+    return HistorySearchOut(mode="filter", total=total, items=[_history_out(h) for h in rows])
+
+
+# ---------------------------------------------------------------- grievances
+
+
+@router.get("/grievances", response_model=GrievanceList, summary="List grievances (officer queue)")
+def list_grievances(
+    status: str | None = None,
+    department_id: str | None = None,
+    policy_decision: str | None = None,
+    sensitive: bool | None = None,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    x_role: Role = Header("public"),
+    session: Session = Depends(get_session),
+):
+    filters = []
+    if status:
+        filters.append(Grievance.status == status)
+    if department_id:
+        filters.append(Grievance.department_id == department_id)
+    if policy_decision:
+        filters.append(Grievance.policy_decision == policy_decision)
+    if sensitive is not None:
+        filters.append(Grievance.sensitive == sensitive)
+    total = session.exec(select(func.count()).select_from(Grievance).where(*filters)).one()
+    rows = session.exec(
+        select(Grievance).where(*filters).order_by(Grievance.submitted_at.desc()).offset(offset).limit(limit)
+    ).all()
+    return GrievanceList(total=total, items=[to_out(session, g, x_role) for g in rows])
+
+
+@router.post("/grievances", response_model=GrievanceOut, status_code=201, summary="Create a new grievance")
+def create_grievance(
+    body: GrievanceCreate,
+    x_role: Role = Header("public"),
+    session: Session = Depends(get_session),
+):
+    cat = session.get(Category, body.category_id)
+    if not cat:
+        raise HTTPException(422, f"Unknown category_id {body.category_id}")
+    settings = get_settings()
+    gate = policy.evaluate(cat, body.confidence, settings.confidence_threshold)
+
+    citizen_id = None
+    if body.citizen:
+        c = Citizen(id=next_id(session, "citizen_seq", "CIT", with_year=False), **body.citizen.model_dump())
+        session.add(c)
+        citizen_id = c.id
+
+    now = utcnow()
+    g = Grievance(
+        id=next_id(session, "grievance_seq", "GRV"),
+        citizen_id=citizen_id,
+        original_text=body.original_text,
+        language=body.language,
+        description_en=body.description_en,
+        category_id=cat.category_id,
+        department_id=cat.responsible_department_id,
+        taluka=body.taluka,
+        locality=body.locality,
+        priority=cat.default_priority,
+        urgency=body.urgency,
+        sentiment=body.sentiment,
+        ai_confidence=body.confidence,
+        policy_decision=gate.decision,
+        policy_rule=gate.rule,
+        sensitive=cat.sensitive,
+        identity_hiding=cat.identity_hiding,
+        submitted_at=now,
+        due_at=now + timedelta(days=cat.sla_days),
+    )
+    if embeddings.available():
+        try:
+            # "query" kind: grievances are compared with each other (duplicates) and used as search queries.
+            g.embedding = embeddings.embed_one(body.description_en or body.original_text, "query")
+        except embeddings.EmbeddingsUnavailable:
+            log.warning("Embedding skipped for %s: model unavailable", g.id)
+
+    session.add(g)
+    _add_event(session, g, None, "Submitted", body.actor)
+    audit.record(session, body, "create_grievance", g.id)
+    gate_actor = ActorFields.model_construct(
+        actor="AI_SYSTEM", model="rules:category_master", confidence=body.confidence,
+        reasoning=" ".join(gate.reasons), agent_name="policy_gate", actor_ref=None, trace_id=body.trace_id,
+    )
+    audit.record(session, gate_actor, f"policy_gate:{gate.decision}", g.id, policy_rule=gate.rule)
+    session.commit()
+    session.refresh(g)
+    return to_out(session, g, x_role, with_events=True)
+
+
+@router.get("/grievances/{id}", response_model=GrievanceOut, summary="Track a grievance")
+def get_grievance(id: str, x_role: Role = Header("public"), session: Session = Depends(get_session)):
+    return to_out(session, get_grievance_or_404(session, id), x_role, with_events=True)
+
+
+@router.patch("/grievances/{id}/assign", response_model=GrievanceOut, summary="Update department / assignee")
+def assign_grievance(
+    id: str, body: AssignIn, x_role: Role = Header("public"), session: Session = Depends(get_session),
+):
+    g = get_grievance_or_404(session, id)
+    if g.status in ("Resolved", "Closed"):
+        raise HTTPException(409, f"Cannot reassign a {g.status} grievance; reopen it first.")
+    dept = session.get(Department, body.department_id)
+    if not dept:
+        raise HTTPException(422, f"Unknown department_id {body.department_id}")
+    cat = session.get(Category, g.category_id)
+
+    previous = g.department_id
+    g.department_id = dept.department_id
+    g.assignee = body.assignee or (
+        cat.default_assignee if dept.department_id == cat.responsible_department_id
+        else f"{dept.department_name} - Duty Officer (Demo)"
+    )
+    transfer = previous != dept.department_id
+    if g.status in ("Submitted", "Reopened"):
+        _add_event(session, g, g.status, "In Progress", body.actor, f"Assigned to {dept.department_id}")
+        g.status = "In Progress"
+    audit.record(
+        session, body, "transfer_department" if transfer else "assign_department", g.id,
+        reasoning=body.reasoning or (f"Transferred {previous} -> {dept.department_id}" if transfer
+                                     else f"Assigned to {g.assignee}"),
+    )
+    session.add(g)
+    session.commit()
+    session.refresh(g)
+    return to_out(session, g, x_role, with_events=True)
+
+
+@router.patch(
+    "/grievances/{id}/status", response_model=GrievanceOut, summary="Update status with an audit record",
+    responses={403: {"description": "Blocked by policy (e.g. AI closing a sensitive case)"},
+               409: {"description": "Invalid status transition"}},
+)
+def change_status(
+    id: str, body: StatusIn, x_role: Role = Header("public"), session: Session = Depends(get_session),
+):
+    g = get_grievance_or_404(session, id)
+    cat = session.get(Category, g.category_id)
+    verdict = lifecycle.check_status_change(
+        g, cat, body.status, body.actor, body.confidence, get_settings().confidence_threshold,
+    )
+    if not verdict.allowed:
+        if verdict.http_status == 403:
+            audit.record(
+                session, body, f"status_change:{g.status}->{body.status}", g.id,
+                policy_rule=verdict.rule, outcome="BLOCKED",
+                reasoning=f"BLOCKED: {verdict.reason}" + (f" Requested because: {body.reasoning}" if body.reasoning else ""),
+            )
+            session.commit()
+        raise HTTPException(verdict.http_status, detail={"error": verdict.reason, "policy_rule": verdict.rule})
+
+    frm, now = g.status, utcnow()
+    g.status = body.status
+    if body.status == "Resolved":
+        g.resolved_at, g.resolution_actor, g.resolution_text = now, body.actor, body.note
+    elif body.status == "Closed":
+        g.closed_at = now
+    elif body.status == "Reopened":
+        g.reopen_count += 1
+        g.resolved_at = g.closed_at = g.resolution_actor = None
+    _add_event(session, g, frm, body.status, body.actor, body.note)
+    audit.record(session, body, f"status_change:{frm}->{body.status}", g.id)
+    session.add(g)
+    session.commit()
+    session.refresh(g)
+    return to_out(session, g, x_role, with_events=True)

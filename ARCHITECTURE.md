@@ -44,7 +44,7 @@
 │  │ /categories  /departments  /grievances  /grievances/history  /work-orders         │   │
 │  │ /incident-groups  /alerts  /audit-logs  /notifications                            │   │
 │  └──────────────────────────────────────┬─────────────────────────────────────────────┘   │
-│  Services (all local): Embedding (BGE-M3) · STT (faster-whisper) · Scheduler (APScheduler)│
+│  Services (all local): Embedding (e5-small) · STT (faster-whisper) · Scheduler (APScheduler)│
 └──────────────┬─────────────────────────┬────────────────────────┬────────────────────────┘
                │                         │                        │
      ┌─────────▼──────────┐   ┌──────────▼──────────────┐ ┌───────▼───────────────┐
@@ -116,7 +116,7 @@ The PS does **not** prescribe a language, framework, database or frontend. Every
 | **Agent orchestration** | Plain Python state machine + manual tool-call loop | Policy gate and human-review pauses must be deterministic, and every step must be traced | LangGraph (free, if the team already knows it) |
 | **Backend / mock API** | **FastAPI** + Pydantic + SQLModel/SQLAlchemy | Fast to build, auto OpenAPI docs (good for the README), same language as the AI code | Node + Express |
 | **Database** | **PostgreSQL 16 + pgvector** (Docker, local) | One database for relational data, vectors, and time/location filters in a single SQL query | SQLite + ChromaDB (simpler, weaker) |
-| **Embeddings** | **BGE-M3** (`BAAI/bge-m3`, local via sentence-transformers) | Free, multilingual (Marathi/Hindi/English in one vector space), so a Marathi complaint matches English history. Embed the 800 history rows once and store them | `multilingual-e5-small` (lighter) |
+| **Embeddings** | **multilingual-e5-small** (`intfloat/multilingual-e5-small`, about 470 MB, local via sentence-transformers; `query:`/`passage:` prefixes) | Free, multilingual (Marathi/Hindi/English in one vector space), so a Marathi complaint matches English history. Embed the 800 history rows once and store them | `multilingual-e5-small` (lighter) |
 | **Speech-to-text** | **faster-whisper** local on the RTX 3050 (`large-v3-turbo` or `medium`, int8) | Free, offline, handles Hindi and Marathi | Browser Web Speech API (free, Chrome); Groq's free Whisper endpoint |
 | **Text-to-speech** (bonus) | Browser `speechSynthesis` | Free; reads replies aloud for accessibility | — |
 | **Observability** | **Langfuse Cloud, free Hobby plan** (Python SDK, `@observe` on every agent) | Mandatory. One trace per grievance, spans per agent, public share link. Self-hosting is also free but too heavy for a 16 GB laptop, and judges need a public link | LangSmith free developer plan |
@@ -139,7 +139,7 @@ The PS does **not** prescribe a language, framework, database or frontend. Every
 | Item | What we use | Cost |
 |---|---|---|
 | LLM | Gemini free tier → Groq free tier → Ollama local | ₹0 |
-| Embeddings | BGE-M3 on the laptop | ₹0 |
+| Embeddings | multilingual-e5-small on the laptop | ₹0 |
 | Speech-to-text | faster-whisper on the laptop GPU | ₹0 |
 | Database + vectors | PostgreSQL + pgvector in Docker | ₹0 |
 | Observability (public trace link) | Langfuse Cloud Hobby plan | ₹0 |
@@ -162,7 +162,7 @@ Ryzen 5 5600H · 16 GB RAM · **RTX 3050 with 4 GB of video memory** · 147 GB f
 |---|---|
 | PostgreSQL + n8n + Mailpit (Docker) | ✅ about 1 GB RAM |
 | faster-whisper `large-v3-turbo` int8 on the GPU | ✅ about 2 GB of video memory |
-| BGE-M3 (CPU at query time; GPU for the one-time 800-row embedding) | ✅ about 2.5 GB RAM |
+| multilingual-e5-small on CPU | ✅ about 0.5 GB RAM |
 | Ollama 3–4B model (e.g. `qwen2.5:3b`, `gemma3:4b`) as the offline backup | ⚠️ fits, but Marathi quality is weak, so emergency use only |
 | Good 7B+ local chat model | ❌ too big for 4 GB of video memory, which is why the main LLM is a free cloud tier |
 | Self-hosted Langfuse | ❌ too heavy alongside everything else, so use Langfuse Cloud free |
@@ -206,13 +206,13 @@ The team has a GCP free-trial account. Its credits are free, and a trial account
 ```
 categories            ← grievance_category_master.csv (source of truth, read-only to agents)
 departments           ← department_directory.csv
-history_cases         ← mock_grievance_history.csv  + embedding vector(1024)
+history_cases         ← mock_grievance_history.csv  + embedding vector(384)
 
 grievances            id (GRV-2026-xxxxx), citizen_id, original_text, language, description_en,
                       category_id, department_id, taluka, locality, status, priority_score,
                       sentiment, ai_confidence, policy_decision, policy_rule, sensitive,
                       identity_hiding, incident_group_id, submitted_at, due_at, closed_at,
-                      resolution_actor, embedding vector(1024)
+                      resolution_actor, embedding vector(384)
 grievance_events      grievance_id, from_status, to_status, actor, note, created_at  (full history)
 incident_groups       id, title, category_id, taluka, status, confirmed_by
 work_orders           id, grievance_id, department_id, webhook_id, payload, status

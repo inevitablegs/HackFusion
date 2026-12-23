@@ -1,0 +1,47 @@
+"""Application settings, read from environment variables or a .env file."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+PROJECT_DIR = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(PROJECT_DIR / ".env", BACKEND_DIR / ".env"),
+        extra="ignore",
+    )
+
+    database_url: str = "postgresql+psycopg://hackfusion:hackfusion@localhost:5432/hackfusion"
+    data_dir: Path = PROJECT_DIR / "problem-statement" / "data"
+
+    embeddings_enabled: bool = True
+    # Multilingual (mr/hi/en), about 470 MB, runs on CPU. To switch to BAAI/bge-m3, set
+    # EMBEDDING_MODEL=BAAI/bge-m3 and EMBEDDING_DIM=1024, then re-run scripts.embed_history.
+    embedding_model: str = "intfloat/multilingual-e5-small"
+    embedding_dim: int = 384
+
+    # Below this combined confidence, a case always goes to human review.
+    confidence_threshold: float = 0.80
+
+    # Empty = work orders are only logged locally (no network call).
+    n8n_base_url: str | None = None
+
+    # Empty = tracing stays off (no network call).
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    langfuse_host: str = "https://cloud.langfuse.com"
+
+    @field_validator("n8n_base_url", "langfuse_public_key", "langfuse_secret_key", mode="before")
+    @classmethod
+    def _blank_is_none(cls, v):
+        return v or None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
