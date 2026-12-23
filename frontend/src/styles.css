@@ -282,3 +282,8 @@ label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.82rem; 
 .spot-label { font-size: 11px; fill: var(--ink); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
 .spot-count { font-size: 11px; font-weight: 600; fill: var(--brand-ink); pointer-events: none; }
 .map-tip { position: absolute; top: 10px; left: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 0.4rem 0.6rem; font-size: 0.85rem; min-width: 180px; }
+
+/* work orders: kinds and failed sends */
+.wo-escalation { background: #fff1e6; color: #8a3b00; }
+.wo-resolution_notice { background: #e9f5ec; color: #1f5f32; }
+.wo-failed { color: #a1261b; font-weight: 600; }

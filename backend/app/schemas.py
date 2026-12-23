@@ -223,6 +223,8 @@ class WorkOrderOut(BaseModel):
     payload: dict
     status: str
     dispatch_response: str | None
+    attempts: int = 1
+    last_attempt_at: datetime | None = None
     created_at: datetime
 
 

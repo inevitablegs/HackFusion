@@ -25,7 +25,9 @@ npm run build        # type-check + production build into dist/
   with its confidence), every policy rule that fired, the safety-scan matches, similar past cases,
   a suggested duplicate, citizen details (unmasked for officers), work orders, messages and the full
   audit log (blocked attempts in red). Actions: approve & route, transfer, create a work order,
-  simulate the department's completion callback, resolve and close as an officer. Queue cards and
+  simulate the department's completion callback, resolve and close as an officer, retry a failed
+  webhook. Routing, transfers, resolving and closing send the department's webhook automatically
+  (work order, escalation or resolution notice). Queue cards and
   the detail panel also show the predicted breach risk, the citizen's sentiment, open alerts, the
   incident group, and an *Agent trace* (Langfuse link when tracing is on, otherwise the hand-offs
   from the audit log).

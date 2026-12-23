@@ -33,6 +33,8 @@ def init_db(bind=engine) -> None:
         for column, sql_type in (("ai_summary", "text"), ("ai_details", "jsonb"),
                                  ("breach_risk", "double precision"), ("risk_checked_at", "timestamptz")):
             conn.execute(text(f"ALTER TABLE grievances ADD COLUMN IF NOT EXISTS {column} {sql_type}"))
+        for column, sql_type in (("attempts", "integer NOT NULL DEFAULT 1"), ("last_attempt_at", "timestamptz")):
+            conn.execute(text(f"ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS {column} {sql_type}"))
         for seq in SEQUENCES:
             conn.execute(text(f"CREATE SEQUENCE IF NOT EXISTS {seq}"))
         for table in ("history_cases", "grievances"):

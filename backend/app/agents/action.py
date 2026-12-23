@@ -163,9 +163,7 @@ class Toolbox:
     # ------------------------------------------------------------ deterministic completion
 
     def _default_instructions(self) -> str:
-        where = ", ".join(x for x in (self.g.locality, self.g.taluka) if x) or "the reported location"
-        return (f"{self.cat.subcategory} reported at {where}. Inspect and fix, then report completion. "
-                f"Priority {self.g.priority}; due {self.g.due_at:%Y-%m-%d}.")
+        return work_orders.default_instructions(self.g, self.cat)
 
     def ensure(self) -> None:
         """Do whatever the model skipped, with fixed rules."""

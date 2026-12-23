@@ -168,10 +168,12 @@ class WorkOrder(SQLModel, table=True):
     grievance_id: str = Field(foreign_key="grievances.id", index=True)
     department_id: str = Field(foreign_key="departments.department_id")
     webhook_id: str
-    kind: str = "WORK_ORDER"  # WORK_ORDER | ESCALATION
+    kind: str = "WORK_ORDER"  # WORK_ORDER | ESCALATION | RESOLUTION_NOTICE
     payload: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
-    status: str = "CREATED"  # LOGGED_ONLY | DISPATCHED | DISPATCH_FAILED
+    status: str = "CREATED"  # LOGGED_ONLY | DISPATCHED | DISPATCH_FAILED | COMPLETED
     dispatch_response: str | None = None
+    attempts: int = 1  # sends so far (a failed send is retried once automatically)
+    last_attempt_at: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
     created_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
 
 

@@ -1,0 +1,170 @@
+{
+  "name": "HackFusion - mock department (work orders, escalations, notices)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hackfusion-departments",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "98a2075a-cbe6-5e05-bfb0-70c46a308a6b",
+      "name": "Department webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "d1331c0a-b9ca-5907-867e-d990d803efce"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Stands in for a department's ticketing system (synthetic demo data only).\nconst reply = {\n  WORK_ORDER: 'queued for the field team',\n  ESCALATION: 'sent to the department supervisor',\n  RESOLUTION_NOTICE: 'department ticket closed',\n};\nreturn $input.all().map((item, i) => {\n  const p = item.json.body || {};\n  const dept = p.webhook_id || 'UNKNOWN';\n  return {\n    json: {\n      received: true,\n      department_ticket: `${dept}-N${String(Date.now()).slice(-6)}${i}`,\n      action: reply[p.kind] || 'logged',\n      kind: p.kind,\n      work_order_id: p.work_order_id,\n      grievance_id: p.grievance_id,\n      department_id: p.department_id,\n      priority: p.priority,\n      instructions: p.instructions,\n    },\n  };\n});"
+      },
+      "id": "e1c9e1cb-afd1-5d3b-854b-969b4fb0c209",
+      "name": "Open department ticket",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "abe67a41-dfd8-58be-aa52-180deb7b3ea3",
+      "name": "Reply to HackFusion",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Only routine work orders are 'completed' automatically. Escalations and\n// resolution notices end here; human-only cases stay with an officer anyway (the API refuses).\nreturn $input.all().filter((item) => item.json.kind === 'WORK_ORDER');"
+      },
+      "id": "d15d51e8-86a2-5cce-b20a-236cc811a895",
+      "name": "Work orders only",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "minutes"
+      },
+      "id": "1e3c1569-4467-533f-ab8b-c6dfe85bd452",
+      "name": "Field work (demo: 2 min)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        0
+      ],
+      "webhookId": "a0c7bc69-b352-5fc4-b410-94851eeb1299"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.HACKFUSION_API_URL }}/api/work-orders/{{ $json.work_order_id }}/complete",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Department-Key",
+              "value": "={{ $env.HACKFUSION_DEPARTMENT_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ actor: 'SYSTEM', note: 'Field team reported the work done (n8n demo, ticket ' + $json.department_ticket + ').' }) }}",
+        "options": {}
+      },
+      "id": "bd0f7e2c-bbbd-5581-b435-ce0442591692",
+      "name": "Report work done",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "disabled": true,
+      "notes": "Disabled by default: enable it to let n8n resolve routine cases by itself. Needs DEPARTMENT_CALLBACK_KEY.",
+      "notesInFlow": true
+    }
+  ],
+  "connections": {
+    "Department webhook": {
+      "main": [
+        [
+          {
+            "node": "Open department ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open department ticket": {
+      "main": [
+        [
+          {
+            "node": "Reply to HackFusion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply to HackFusion": {
+      "main": [
+        [
+          {
+            "node": "Work orders only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Work orders only": {
+      "main": [
+        [
+          {
+            "node": "Field work (demo: 2 min)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Field work (demo: 2 min)": {
+      "main": [
+        [
+          {
+            "node": "Report work done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}

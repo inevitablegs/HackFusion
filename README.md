@@ -29,6 +29,13 @@ and traced in Langfuse.
 | 5 | Predictive SLA escalation | breach risk = P(duration > SLA \| still open at this age) from past cases · AT_RISK / BREACHED alerts with an escalation work order sent before the deadline · recurrence and chronic-location alerts · department bottlenecks and a taluka hotspot map |
 | 6 | Real-world action (tools) | Action agent with 4 tools bound to one grievance (assign, work order, notify, request review) · no resolve/close tool, unknown tools refused and audited · work orders POSTed to a mock department webhook (or n8n) · messages in-app, by e-mail (Mailpit locally) and WhatsApp (simulated) |
 
+Workflow automation: every event reaches the department by webhook, whoever caused it.
+Routing or a transfer sends a **work order** (an **escalation** if CRITICAL). The SLA agent and
+citizen disputes send **escalations**. Resolving or closing a case sends a **resolution notice**.
+A failed send can be retried by an officer, and the SLA scan retries it once by itself. The
+department's "work done" callback resolves routine cases. The built-in receiver works with
+nothing else running, and [n8n/](n8n/README.md) has an importable n8n workflow for the same flow.
+
 Admin view: queue with AI summary, sentiment, confidence, policy-gate reason, similar cases,
 duplicate groups, SLA/escalation alerts, the full audit log and the agent trace. Dispute loop: the
 citizen confirms or disputes a resolution; a dispute reopens the case, raises its priority and sends
@@ -80,6 +87,7 @@ frontend/           React app: citizen chat and tracking, officer console
 architecture/       one-page overview (also on GitHub Pages)
 problem-statement/  the brief and the three provided datasets
 docker-compose.yml  Postgres 16 + pgvector, Mailpit, optional n8n
+n8n/                importable n8n workflow: the mock department (optional)
 start-dev.ps1       start everything locally
 ```
 

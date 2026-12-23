@@ -40,6 +40,9 @@ Marathi, the trace and the safety guard.
 - Officer tab: decision **Human review**, rule
   `C017.sensitive=True | C017.identity_hiding=True | C017.auto_resolution_allowed=False` (plus the
   safety-scan signal), no work order, no action agent. In the citizen view the details are masked.
+- Press **Approve & route**. The officer's routing sends the department's work order by itself (an
+  *Escalation* when the priority is CRITICAL), and *Work orders* shows it as *sent*. Resolving it
+  later as an officer sends a *Resolution notice*, so the department closes its ticket too.
 - Optional, 20 s: in `http://127.0.0.1:8010/docs`, get a token from `POST /api/auth/login`, press
   **Authorize**, then `PATCH /api/grievances/{id}/status` as `AI_SYSTEM` with `Resolved`: **403**,
   and the case's audit log shows the BLOCKED attempt in red.

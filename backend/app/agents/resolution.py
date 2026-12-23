@@ -24,6 +24,8 @@ def department_completed(session: Session, wo: WorkOrder, body: WorkOrderComplet
     """Returns what happened, for the API response."""
     from app.routers.grievances import change_status  # in-process: same guard as the public route
 
+    if wo.kind not in work_orders.TASK_KINDS:
+        raise HTTPException(422, f"{wo.id} is a {wo.kind}: there is no work to report done.")
     if wo.status == "COMPLETED":
         raise HTTPException(409, f"Work order {wo.id} is already completed.")
     g = session.get(Grievance, wo.grievance_id)

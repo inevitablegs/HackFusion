@@ -1,7 +1,7 @@
 """Official routes: POST /api/work-orders and GET /api/audit-logs.
 
-Added: GET /api/work-orders, POST /api/work-orders/{id}/complete (simulated department
-callback), POST/GET /api/notifications, GET /api/health.
+Added: GET /api/work-orders, POST /api/work-orders/{id}/complete (department callback),
+POST /api/work-orders/{id}/retry (re-send a failed webhook), POST/GET /api/notifications, GET /api/health.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -9,14 +9,14 @@ from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app import auth, llm
-from app.auth import require_officer
+from app.auth import officer_or_department, require_officer, signed_in
 from app.agents import resolution
 from app.config import get_settings
 from app.db import get_session
 from app.models import AuditLog, Category, Department, Grievance, HistoryCase, Notification, WorkOrder
 from app.routers.grievances import get_grievance_or_404
 from app.schemas import (
-    AuditLogOut, NotificationIn, NotificationOut, WorkOrderComplete, WorkOrderCreate, WorkOrderOut,
+    ActorFields, AuditLogOut, NotificationIn, NotificationOut, WorkOrderComplete, WorkOrderCreate, WorkOrderOut,
 )
 from app.services import embeddings, notifications, observability, work_orders
 
@@ -33,13 +33,30 @@ def create_work_order(body: WorkOrderCreate, session: Session = Depends(get_sess
     return wo
 
 
-@router.post("/work-orders/{id}/complete", summary="Simulate the department reporting the work done", dependencies=[Depends(require_officer)])
-def complete_work_order(id: str, body: WorkOrderComplete, session: Session = Depends(get_session)):
+@router.post("/work-orders/{id}/complete", summary="Department reports the work done (officer, or n8n with X-Department-Key)")
+def complete_work_order(id: str, body: WorkOrderComplete, caller: str = Depends(officer_or_department),
+                        session: Session = Depends(get_session)):
     wo = session.get(WorkOrder, id)
     if not wo:
         raise HTTPException(404, f"Work order {id} not found")
+    if caller == "department" and not body.actor_ref:
+        body = body.model_copy(update={"actor_ref": wo.department_id})
     outcome = resolution.department_completed(session, wo, body)
     return {"work_order_id": wo.id, "grievance_id": wo.grievance_id, "outcome": outcome}
+
+
+@router.post("/work-orders/{id}/retry", response_model=WorkOrderOut, summary="Send a failed webhook again",
+             responses={409: {"description": "Only a failed send can be retried"}}, dependencies=[Depends(require_officer)])
+def retry_work_order(id: str, session: Session = Depends(get_session)):
+    wo = session.get(WorkOrder, id)
+    if not wo:
+        raise HTTPException(404, f"Work order {id} not found")
+    who = ActorFields(actor="HUMAN_OFFICER", agent_name="dispatch_retry",
+                      reasoning=f"Officer {signed_in.get()} retried {wo.id} -> {wo.webhook_id}.")
+    work_orders.retry(session, wo, who)
+    session.commit()
+    session.refresh(wo)
+    return wo
 
 
 @router.get("/work-orders", response_model=list[WorkOrderOut], dependencies=[Depends(require_officer)])
@@ -105,6 +122,8 @@ def health(session: Session = Depends(get_session)):
         "embeddings": {"enabled": embeddings.available(), "model": s.embedding_model},
         "langfuse_tracing": observability.enabled(),
         "webhooks": s.webhook_base_url or "log-only (local)",
+        "department_callback_key": bool(s.department_callback_key),
+        "failed_webhooks": count(WorkOrder, WorkOrder.status == "DISPATCH_FAILED"),
         "email": f"smtp://{s.smtp_host}:{s.smtp_port}" if s.smtp_host else "in-app only",
         "sla_scan_minutes": s.sla_scan_minutes,
         "llm_providers": [f"{p.name}:{p.model}" for p in llm.configured_providers()],

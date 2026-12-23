@@ -108,8 +108,10 @@ def test_audit_records_the_signed_in_officer(client, engine):
     gid = create(client)["id"]
     assign(client, gid, "D002", who={**OFFICER, "actor_ref": "SOMEONE-ELSE"})
     with Session(engine) as s:
-        row = s.exec(select(AuditLog).where(AuditLog.target_id == gid, AuditLog.actor == "HUMAN_OFFICER")).one()
-    assert row.actor_ref == "officer:officer"
+        rows = s.exec(select(AuditLog).where(AuditLog.target_id == gid, AuditLog.actor == "HUMAN_OFFICER")).all()
+    # The assignment and the work order it sent are both recorded under the signed-in account.
+    assert {r.action for r in rows} == {"assign_department", "create_work_order"}
+    assert {r.actor_ref for r in rows} == {"officer:officer"}
 
 
 def test_chat_is_rate_limited(anon, monkeypatch):

@@ -122,7 +122,7 @@ The PS does **not** prescribe a language, framework, database or frontend. Every
 | **Observability** | **Langfuse Cloud, free Hobby plan** (Python SDK, `@observe` on every agent) | Mandatory. One trace per grievance, spans per agent, public share link. Self-hosting is also free but too heavy for a 16 GB laptop, and judges need a public link | LangSmith free developer plan |
 | **Scheduler** | An asyncio loop inside FastAPI (as built; APScheduler was not needed) | Runs the SLA/predictive agent every `SLA_SCAN_MINUTES` | Celery + Redis (overkill) |
 | **Predictive model** | Conditional empirical breach rates on history (as built: no scikit-learn) | Explainable in one sentence ("85% of comparable past cases, still open at this age, breached"), nothing to train | Logistic regression / gradient boosting on history |
-| **Workflow automation** | Built-in FastAPI mock receiver (`/api/mock-departments/webhook/{id}`, as built); **n8n** optional via a compose profile | Works with nothing extra running; n8n stays available for a visual demo | Zapier |
+| **Workflow automation** | Built-in FastAPI mock receiver (`/api/mock-departments/webhook/{id}`, as built); **n8n** optional via a compose profile, with an importable workflow in `n8n/` (as built). Every route, resolve and escalation sends a webhook; failed sends are retried | Works with nothing extra running; n8n stays available for a visual demo | Zapier |
 | **Notifications** (bonus) | Mailpit (local SMTP inbox, shown in the demo) / Gmail SMTP with an app password; **Telegram bot** (Bot API is free) | Real-looking confirmations at no cost | Twilio WhatsApp sandbox (free trial; skip if it asks for payment) |
 | **Frontend** | **React + Vite + TypeScript**, Tailwind + shadcn/ui, TanStack Query | Fast UI for both apps | Next.js |
 | **Maps** (bonus) | Plain SVG circles on approximate taluka positions (as built: no tiles, no map library) | GIS hotspot bonus fully offline; taluka level avoids exact locations | Leaflet + OpenStreetMap tiles |
@@ -215,7 +215,7 @@ grievances            id (GRV-2026-xxxxx), citizen_id, original_text, language, 
                       resolution_actor, embedding vector(384)
 grievance_events      grievance_id, from_status, to_status, actor, note, created_at  (full history)
 incident_groups       id, title, category_id, taluka, status, confirmed_by
-work_orders           id, grievance_id, department_id, webhook_id, payload, status
+work_orders           id, grievance_id, department_id, webhook_id, kind (WORK_ORDER | ESCALATION | RESOLUTION_NOTICE), payload, status, attempts
 sla_alerts            id, grievance_id, type (BREACH_RISK / BREACHED / RECURRENCE), risk, reason
 notifications         id, grievance_id, channel (email/whatsapp/in-app), message, status
 audit_logs            id, actor (AI_SYSTEM / HUMAN_OFFICER / CITIZEN), model, confidence,
@@ -338,7 +338,7 @@ hackfusion/
 │  ├─ scripts/seed.py    # load CSVs + build embeddings
 │  └─ tests/             # policy-gate tests: sensitive never auto-closed
 ├─ frontend/             # citizen/ and admin/ routes
-├─ n8n/                  # exported workflows
+├─ n8n/                  # importable n8n workflow: the mock department (optional)
 ├─ problem-statement/    # PS + datasets
 ├─ docker-compose.yml
 └─ README.md

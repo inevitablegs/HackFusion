@@ -22,7 +22,7 @@ from app.schemas import (
     ActorFields, AssignIn, CitizenOut, EventOut, GrievanceCreate, GrievanceList, GrievanceOut,
     HistoryCaseOut, HistorySearchOut, LinkIncidentIn, SlaOut, StatusIn, TraceOut, TraceStep,
 )
-from app.services import embeddings, history, notifications
+from app.services import embeddings, history, notifications, work_orders
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["grievances"])
@@ -107,6 +107,9 @@ def _history_out(h: HistoryCase, similarity: float | None = None) -> HistoryCase
         "sla_breached": (days > h.sla_days) if days is not None else None,
         "similarity": round(similarity, 4) if similarity is not None else None,
     })
+
+
+ACTION_AGENT_NAMES = ("action", "action_fallback")  # these send their own work order (agents/action.py)
 
 
 def _add_event(session: Session, g: Grievance, frm: str | None, to: str, actor: str, note: str | None = None) -> None:
@@ -283,6 +286,9 @@ def assign_grievance(
         reasoning=body.reasoning or (f"Transferred {previous} -> {dept.department_id}" if transfer
                                      else f"Assigned to {g.assignee}"),
     )
+    if (started or transfer) and body.agent_name not in ACTION_AGENT_NAMES:
+        # Workflow: the department gets its work order. The Action agent sends its own.
+        work_orders.on_routed(session, g, body)
     session.add(g)
     session.commit()
     session.refresh(g)
@@ -327,6 +333,9 @@ def change_status(
     _add_event(session, g, frm, body.status, body.actor, body.note)
     audit.record(session, body, f"status_change:{frm}->{body.status}", g.id)
     notifications.status_changed(session, g, session.get(Department, g.department_id).department_name, body.note)
+    if body.status in ("Resolved", "Closed") and body.agent_name != "department_callback":
+        # Workflow: tell the department, unless its own completion report caused this.
+        work_orders.on_finished(session, g, body, body.note)
     session.add(g)
     session.commit()
     if body.status == "Reopened" and body.actor == "CITIZEN":

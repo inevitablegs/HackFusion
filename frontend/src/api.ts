@@ -122,10 +122,12 @@ export interface WorkOrder {
   grievance_id: string;
   department_id: string;
   webhook_id: string;
-  kind: string;
+  kind: "WORK_ORDER" | "ESCALATION" | "RESOLUTION_NOTICE" | string;
   payload: Record<string, unknown>;
   status: string;
   dispatch_response: string | null;
+  attempts: number;
+  last_attempt_at: string | null;
   created_at: string;
 }
 
@@ -253,6 +255,7 @@ export interface TraceStep {
 export interface ScanResult {
   checked: number;
   raised: { kind: string; grievance_id: string; risk: number | null }[];
+  retried?: { work_order_id: string; status: string; attempts: number }[];
   as_of: string;
   simulated: boolean;
 }
@@ -332,6 +335,7 @@ export const api = {
     call<Grievance>("PATCH", `/api/grievances/${id}/assign`, { ...OFFICER, department_id, reasoning }),
   officerWorkOrder: (grievance_id: string, kind: "WORK_ORDER" | "ESCALATION", instructions?: string) =>
     call<WorkOrder>("POST", "/api/work-orders", { ...OFFICER, grievance_id, kind, instructions }),
+  retryWorkOrder: (id: string) => call<WorkOrder>("POST", `/api/work-orders/${id}/retry`),
   completeWorkOrder: (id: string, note: string) =>
     call<{ outcome: string }>("POST", `/api/work-orders/${id}/complete`, { actor: "SYSTEM", note }),
   trace: (id: string) => call<{ grievance_id: string; trace_url: string | null; steps: TraceStep[] }>("GET", `/api/grievances/${id}/trace`),

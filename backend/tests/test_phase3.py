@@ -65,7 +65,8 @@ def test_at_risk_alert_escalates_before_the_deadline_once(client, engine):
     (a,) = alerts(client, grievance_id=g["id"])
     assert a["simulated"] and a["details"]["hours_left"] > 0 and a["escalation_work_order_id"]
     wos = client.get("/api/work-orders", params={"grievance_id": g["id"]}).json()
-    assert [w["kind"] for w in wos] == ["ESCALATION"] and "Pre-emptive" in wos[0]["payload"]["instructions"]
+    # Newest first: the routing work order, then the pre-emptive escalation on top.
+    assert [w["kind"] for w in wos] == ["ESCALATION", "WORK_ORDER"] and "Pre-emptive" in wos[0]["payload"]["instructions"]
     with Session(engine) as s:
         row = s.exec(select(AuditLog).where(AuditLog.action == "sla_alert:AT_RISK")).one()
         assert row.actor == "AI_SYSTEM" and row.model == sla.MODEL and row.policy_rule == "SLA_SIMULATED"

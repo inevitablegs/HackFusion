@@ -32,8 +32,7 @@ services:
     restart: unless-stopped
 
   # Optional (heavier, about 1 GB): n8n as the department workflow engine instead of the
-  # built-in receiver. Start with `docker compose --profile n8n up -d n8n` and set
-  # WEBHOOK_BASE_URL=http://localhost:5678.
+  # built-in receiver. Setup and import of n8n/department-workflow.json: see n8n/README.md.
   n8n:
     image: n8nio/n8n:latest
     container_name: hackfusion-n8n
@@ -43,8 +42,15 @@ services:
     environment:
       N8N_DIAGNOSTICS_ENABLED: "false"
       N8N_PERSONALIZATION_ENABLED: "false"
+      # The workflow reads these two with $env (only used by its optional "Report work done" step).
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      HACKFUSION_API_URL: ${HACKFUSION_API_URL:-http://host.docker.internal:8010}
+      HACKFUSION_DEPARTMENT_KEY: ${DEPARTMENT_CALLBACK_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - n8ndata:/home/node/.n8n
+      - ./n8n:/import:ro
 
 volumes:
   pgdata:

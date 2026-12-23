@@ -188,8 +188,11 @@ def scan(session: Session, hours_ahead: float = 0.0) -> dict:
         for x in (alert, rec):
             if x:
                 raised.append({"kind": x.kind, "grievance_id": x.grievance_id, "risk": x.risk})
+    # Failed department webhooks get their automatic retry here (real scans only).
+    retried = [] if simulated else work_orders.retry_failed(session)
     session.commit()
-    result = {"checked": len(open_cases), "raised": raised, "as_of": now.isoformat(), "simulated": simulated}
+    result = {"checked": len(open_cases), "raised": raised, "retried": retried,
+              "as_of": now.isoformat(), "simulated": simulated}
     log.info("SLA scan: %s open, %s new alerts%s", len(open_cases), len(raised), " (simulated)" if simulated else "")
     return result
 

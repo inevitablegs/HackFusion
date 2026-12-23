@@ -28,9 +28,11 @@ class Settings(BaseSettings):
     # Below this combined confidence, a case always goes to human review.
     confidence_threshold: float = 0.80
 
-    # Where work-order webhooks are POSTed: {base}/webhook/{MOCK-WEBHOOK-Dxxx}.
+    # Where department webhooks are POSTed: {base}/webhook/{MOCK-WEBHOOK-Dxxx}, or, if the
+    # value contains {webhook_id}, that template filled in (one fixed n8n URL for all
+    # departments: http://127.0.0.1:5678/webhook/hackfusion-departments?dept={webhook_id}).
     # Empty = only logged. http://127.0.0.1:8010/api/mock-departments = the built-in local
-    # receiver. An n8n URL (http://localhost:5678) also works. N8N_BASE_URL is accepted too.
+    # receiver. N8N_BASE_URL is accepted too.
     webhook_base_url: str | None = Field(default=None, validation_alias=AliasChoices("WEBHOOK_BASE_URL", "N8N_BASE_URL"))
 
     # E-mail copies of citizen notifications. Empty = in-app only. Mailpit (local test
@@ -71,10 +73,13 @@ class Settings(BaseSettings):
     token_hours: float = 12.0
     # Citizen chat: messages per minute per client address (0 = no limit).
     chat_rate_per_minute: int = 20
+    # Lets a department system (n8n) report a work order done without an officer sign-in:
+    # it sends this value in the X-Department-Key header. Empty = only officers can.
+    department_callback_key: str | None = None
 
     @field_validator(
         "webhook_base_url", "smtp_host", "langfuse_public_key", "langfuse_secret_key",
-        "gemini_api_key", "groq_api_key", "ollama_base_url", "secret_key", mode="before",
+        "gemini_api_key", "groq_api_key", "ollama_base_url", "secret_key", "department_callback_key", mode="before",
     )
     @classmethod
     def _blank_is_none(cls, v):

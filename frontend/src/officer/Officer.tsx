@@ -97,7 +97,8 @@ function Console({ user }: { user: string }) {
   async function scan(hours: number) {
     try {
       const r = await api.scan(hours);
-      setScanInfo(`${r.simulated ? `Simulated +${hours} h: ` : ""}checked ${r.checked} open cases, ${r.raised.length} new alert(s).`);
+      const retried = r.retried?.length ? ` Retried ${r.retried.length} failed webhook(s).` : "";
+      setScanInfo(`${r.simulated ? `Simulated +${hours} h: ` : ""}checked ${r.checked} open cases, ${r.raised.length} new alert(s).${retried}`);
       setQueueKey((k) => k + 1);
     } catch (e) {
       setScanInfo(e instanceof ApiError ? e.message : "Scan failed");
@@ -230,6 +231,13 @@ function Queue({ alerts, onChanged: onAlertsChanged }: { alerts: Alert[]; onChan
 
 // ---------------------------------------------------------------- detail
 
+const WO_KIND: Record<string, string> = {
+  WORK_ORDER: "Work order", ESCALATION: "Escalation", RESOLUTION_NOTICE: "Resolution notice",
+};
+const WO_STATUS: Record<string, string> = {
+  DISPATCHED: "sent", DISPATCH_FAILED: "send failed", LOGGED_ONLY: "logged (no webhook URL set)", COMPLETED: "done",
+};
+
 function Detail({ id, departments, onChanged }: { id: string; departments: Department[]; onChanged: () => void }) {
   const [g, setG] = useState<Grievance | null>(null);
   const [wos, setWos] = useState<WorkOrder[]>([]);
@@ -281,7 +289,9 @@ function Detail({ id, departments, onChanged }: { id: string; departments: Depar
   const d = g.ai_details;
   const open = g.status !== "Closed" && g.status !== "Resolved";
   const needsReview = g.policy_decision === "HUMAN_REVIEW" && (g.status === "Submitted" || g.status === "Reopened");
-  const activeWo = wos.find((w) => w.status !== "COMPLETED");
+  // Work the department can report done (resolution notices are not work).
+  const activeWo = wos.find((w) => w.kind !== "RESOLUTION_NOTICE" && w.status !== "COMPLETED");
+  const hasWork = wos.some((w) => w.kind !== "RESOLUTION_NOTICE");
 
   return (
     <div className="card detail">
@@ -326,10 +336,10 @@ function Detail({ id, departments, onChanged }: { id: string; departments: Depar
       {/* ------------------------------------------------ officer actions */}
       <div className="action-bar">
         {needsReview && (
-          <button className="btn" disabled={busy} onClick={() => act("Approve & route", async () => {
-            await api.officerAssign(g.id, dept, "Officer reviewed the AI suggestion and approved routing.");
-            await api.officerWorkOrder(g.id, g.priority === "CRITICAL" ? "ESCALATION" : "WORK_ORDER");
-          })}>
+          <button className="btn" disabled={busy}
+                  title="Routes the case; the department's work order is sent automatically"
+                  onClick={() => act("Approve & route", () =>
+                    api.officerAssign(g.id, dept, "Officer reviewed the AI suggestion and approved routing."))}>
             Approve &amp; route to {departments.find((x) => x.department_id === dept)?.department_name ?? dept}
           </button>
         )}
@@ -345,12 +355,12 @@ function Detail({ id, departments, onChanged }: { id: string; departments: Depar
             )}
           </span>
         )}
-        {g.status === "In Progress" && !wos.length && (
+        {g.status === "In Progress" && !hasWork && (
           <button className="btn-ghost" disabled={busy} onClick={() => act("Work order", () => api.officerWorkOrder(g.id, "WORK_ORDER"))}>
             Create work order
           </button>
         )}
-        {activeWo && (
+        {activeWo && open && (
           <button className="btn-ghost" disabled={busy}
                   onClick={() => act("Department callback", () => api.completeWorkOrder(activeWo.id, note || "Work completed by field team."))}
                   title="Simulates the department's webhook reporting the work done">
@@ -452,7 +462,15 @@ function Detail({ id, departments, onChanged }: { id: string; departments: Depar
             <ul className="notes">
               {wos.map((w) => (
                 <li key={w.id}>
-                  <strong>{w.id}</strong> <span className="badge">{w.kind}</span> <span className="muted small">{w.status} · {w.webhook_id}</span>
+                  <strong>{w.id}</strong> <span className={`badge wo-${w.kind.toLowerCase()}`}>{WO_KIND[w.kind] ?? w.kind}</span>{" "}
+                  <span className={`muted small ${w.status === "DISPATCH_FAILED" ? "wo-failed" : ""}`}>
+                    {WO_STATUS[w.status] ?? w.status}{w.attempts > 1 ? ` (${w.attempts} attempts)` : ""} · {w.webhook_id}
+                    {w.dispatch_response ? ` · ${w.dispatch_response}` : ""}
+                  </span>
+                  {w.status === "DISPATCH_FAILED" && (
+                    <button className="btn-ghost small-btn" disabled={busy}
+                            onClick={() => act("Retry webhook", () => api.retryWorkOrder(w.id))}>Retry</button>
+                  )}
                   {typeof w.payload.instructions === "string" && <div className="small">{w.payload.instructions}</div>}
                 </li>
               ))}

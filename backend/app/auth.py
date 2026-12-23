@@ -21,7 +21,7 @@ from collections import defaultdict, deque
 from contextvars import ContextVar
 from typing import Literal
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, Header, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import get_settings
@@ -118,6 +118,19 @@ def require_officer(officer: str | None = Depends(current_officer)) -> str:
     if not officer:
         raise HTTPException(401, "Officer sign-in required.", headers={"WWW-Authenticate": "Bearer"})
     return officer
+
+
+def officer_or_department(
+    officer: str | None = Depends(current_officer),
+    x_department_key: str | None = Header(default=None, description="Department system key (DEPARTMENT_CALLBACK_KEY)"),
+) -> str:
+    """Officers, or a department system (n8n) holding DEPARTMENT_CALLBACK_KEY."""
+    if officer:
+        return f"officer:{officer}"
+    key = get_settings().department_callback_key
+    if key and x_department_key and hmac.compare_digest(key.encode(), x_department_key.encode()):
+        return "department"
+    raise HTTPException(401, "Officer sign-in or a department key required.", headers={"WWW-Authenticate": "Bearer"})
 
 
 def client_address(request: Request) -> str:

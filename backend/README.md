@@ -28,7 +28,8 @@ python -m scripts.demo_reset --yes          # clean known state for the demo vid
 Optional: copy `../.env.example` to `../.env` to change settings. The defaults work as they are.
 For the full Phase 3 demo set `WEBHOOK_BASE_URL=http://127.0.0.1:8010/api/mock-departments` (work
 orders are POSTed to the built-in department receiver) and `SMTP_HOST=127.0.0.1` (citizen emails land
-in Mailpit at http://127.0.0.1:8025). An optional n8n container is in `docker compose --profile n8n`.
+in Mailpit at http://127.0.0.1:8025). An optional n8n workflow for the departments is in
+[../n8n/](../n8n/README.md).
 
 ## API
 
@@ -52,7 +53,8 @@ open, and status changes without a token are only accepted with `actor=CITIZEN`.
 | GET | `/api/chat/{id}` | added | Conversation so far |
 | POST | `/api/chat/{id}/confirm` | added | Citizen confirms the draft card → full agent pipeline |
 | POST | `/api/grievances/{id}/link-incident` 🔒 | added | Officer confirms a suggested duplicate (agents only suggest) |
-| POST | `/api/work-orders/{id}/complete` 🔒 | added | Simulated department callback: routine case → Resolved by SYSTEM |
+| POST | `/api/work-orders/{id}/complete` 🔒 | added | Department callback (officer, or n8n with `X-Department-Key`): routine case → Resolved by SYSTEM |
+| POST | `/api/work-orders/{id}/retry` 🔒 | added | Send a failed webhook again (the SLA scan also retries each failed send once) |
 | POST 🔒 / GET | `/api/notifications` | added | Citizen messages: in-app, email (if SMTP is set), WhatsApp simulated; GET is the citizen's message list |
 | GET | `/api/grievances/{id}/trace` 🔒 | added | Agent hand-offs from the audit log + Langfuse trace link |
 | POST | `/api/sla/scan` 🔒 | added | Run the predictive SLA agent now (`?hours_ahead=48` = demo simulation) |
@@ -144,6 +146,23 @@ the console shows the same hand-offs from the audit log.
 - Misspelt taluka names ("bhokr", "kinvat", "Deglur") are matched to the official ones (close match on
   words of 5+ letters; checked against every word of the 800 history texts for false matches).
 
+## Workflow automation
+
+One rule in `services/work_orders.py`, whoever makes the change (Action agent, officer, SLA agent,
+citizen):
+
+| Event | Webhook to the department |
+|---|---|
+| Routed or transferred | `WORK_ORDER` (`ESCALATION` if CRITICAL). Not sent again if the department already got one since the case was filed or last reopened |
+| SLA agent predicts a breach, or the deadline passes | `ESCALATION` |
+| Citizen disputes a resolution | `ESCALATION` (and priority up one level) |
+| Resolved or closed (officer, or the citizen confirms) | `RESOLUTION_NOTICE`, so the department closes its ticket. Not sent when the department's own callback resolved the case |
+
+A failed send stays `DISPATCH_FAILED`. An officer can press **Retry**, and the next SLA scan retries
+each one once by itself (`attempts` counts them). `/api/health` shows how many sends have failed.
+`WEBHOOK_BASE_URL` may hold a `{webhook_id}` placeholder, so one n8n webhook can serve every
+department ([../n8n/](../n8n/README.md)).
+
 ## Layout
 
 ```
@@ -168,4 +187,5 @@ scripts/             seed.py · embed_history.py · demo_reset.py
 evals/               scenarios.jsonl · run_eval.py · REPORT.md · results/
 tests/               API + policy · agents with a fake LLM · Phase 3 (SLA, alerts, incidents, channels)
                      · security (sign-in, locked routes, rate limits) · Phase 4 (demo reset, typos, hotspots)
+                     · workflow (webhook on every route / resolve / escalate, retries, n8n file)
 ```

@@ -185,7 +185,9 @@ def receive_webhook(webhook_id: str, payload: dict, session: Session = Depends(g
     session.add(d)
     session.commit()
     session.refresh(d)
-    return {"received": True, "delivery_id": d.id, "department_ticket": f"{webhook_id}-T{d.id:05d}"}
+    action = {"WORK_ORDER": "queued for the field team", "ESCALATION": "sent to the department supervisor",
+              "RESOLUTION_NOTICE": "department ticket closed"}.get(payload.get("kind"), "logged")
+    return {"received": True, "delivery_id": d.id, "department_ticket": f"{webhook_id}-T{d.id:05d}", "action": action}
 
 
 @router.get("/mock-departments/deliveries", response_model=list[WebhookDeliveryOut], tags=["mock departments"], dependencies=[Depends(require_officer)])
