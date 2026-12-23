@@ -97,8 +97,13 @@ class OpenAICompatLLM:
     def describe(self) -> list[str]:
         return [f"{p.name}:{p.model}" for p in self.providers]
 
-    @observability.observe(name="llm.chat", as_type="generation")
+    @observability.observe(name="llm.chat", as_type="generation", record=lambda r: {
+        "model": r.model, "attempts": r.attempts, "content": (r.content or "")[:3000],
+        "tool_calls": [{"name": c.name, "arguments": c.arguments} for c in r.tool_calls]})
     def chat(self, messages, *, tools=None, json_mode=False, temperature=0.0, max_tokens=1200) -> ChatResult:
+        # The system prompt is long and fixed: trace only the conversation part.
+        observability.update(input=[m for m in messages if m.get("role") != "system"][-6:],
+                             metadata={"json_mode": json_mode, "tools": [t["function"]["name"] for t in tools or []]})
         attempts: list[str] = []
         for p in self.providers:
             try:

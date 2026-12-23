@@ -1,8 +1,9 @@
 """Mock department webhooks.
 
-With N8N_BASE_URL unset (the local default), work orders are stored and marked
-LOGGED_ONLY: no network call is made. With it set, the payload is POSTed to
-{N8N_BASE_URL}/webhook/{MOCK-WEBHOOK-Dxxx}.
+With WEBHOOK_BASE_URL unset, work orders are stored and marked LOGGED_ONLY: no
+network call is made. With it set, the payload is POSTed to
+{WEBHOOK_BASE_URL}/webhook/{MOCK-WEBHOOK-Dxxx}: either the built-in local receiver
+(http://127.0.0.1:8010/api/mock-departments) or an n8n instance.
 """
 
 import httpx
@@ -11,7 +12,7 @@ from app.config import get_settings
 
 
 def dispatch(webhook_id: str, payload: dict) -> tuple[str, str | None]:
-    base = get_settings().n8n_base_url
+    base = get_settings().webhook_base_url
     if not base:
         return "LOGGED_ONLY", None
     try:

@@ -62,14 +62,23 @@ def get_chat_or_404(session: Session, chat_id: str) -> ChatSession:
     return chat
 
 
-@observability.observe(name="chat.turn")
 def chat_turn(session: Session, llm: LLM | None, chat_id: str | None, message: str) -> ChatOut:
+    """One citizen message. Every turn of a conversation shares one Langfuse session."""
     if chat_id:
         chat = get_chat_or_404(session, chat_id)
         if chat.state == "submitted":
             raise HTTPException(409, f"This conversation was already submitted as {chat.grievance_id}.")
     else:
         chat = ChatSession(id=f"CHAT-{uuid.uuid4().hex[:12]}")
+    with observability.trace_attributes(name="intake.turn", session_id=chat.id, tags=["intake"]):
+        return _chat_turn(session, llm, chat, message)
+
+
+@observability.observe(name="chat.turn", as_type="chain", record=lambda out: {
+    "state": out.state, "reply": out.reply, "missing": out.missing_fields,
+    "draft": out.draft.model_dump() if out.draft else None})
+def _chat_turn(session: Session, llm: LLM | None, chat: ChatSession, message: str) -> ChatOut:
+    observability.update(input={"citizen_message": message})
 
     now = utcnow().isoformat()
     messages = list(chat.messages) + [{"role": "citizen", "content": message, "at": now}]
@@ -141,8 +150,17 @@ def _acknowledge_for_review(session: Session, g: Grievance) -> list[AgentAction]
     ]
 
 
-@observability.observe(name="grievance.pipeline")
 def confirm(session: Session, llm: LLM | None, chat_id: str, body: ConfirmIn) -> ConfirmOut:
+    """Citizen confirmed the draft card: one trace for the whole pipeline, in the chat's session."""
+    with observability.trace_attributes(name="grievance.pipeline", session_id=chat_id, tags=["pipeline"]):
+        return _confirm(session, llm, chat_id, body)
+
+
+@observability.observe(name="grievance.pipeline", as_type="chain", record=lambda out: {
+    "grievance_id": out.grievance.id, "policy_decision": out.grievance.policy_decision,
+    "policy_rule": out.grievance.policy_rule, "confidence": out.grievance.ai_confidence,
+    "priority": out.grievance.priority, "actions": [a.model_dump() for a in out.actions]})
+def _confirm(session: Session, llm: LLM | None, chat_id: str, body: ConfirmIn) -> ConfirmOut:
     from app.routers.grievances import create_grievance, to_out  # in-process: same gate and audit as the API
 
     chat = get_chat_or_404(session, chat_id)
@@ -184,8 +202,10 @@ def confirm(session: Session, llm: LLM | None, chat_id: str, body: ConfirmIn) ->
     cat = session.get(Category, g.category_id)
     dup = duplicate.find_candidate(session, g)
     g.priority_score, g.priority, factors = triage.score(session, g, cat)
+    trace_url = observability.publish_current_trace()
     g.ai_details = {
         "chat_session_id": chat.id,
+        "trace_url": trace_url,
         "intake": {"model": draft.get("model"), "source": draft.get("source"), "llm_confidence": draft.get("confidence"),
                    "reasoning": draft.get("reasoning"), "attempts": draft.get("attempts")},
         "confidence": {"final": final_conf, "method": how},

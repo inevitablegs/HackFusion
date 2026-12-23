@@ -14,7 +14,7 @@ npm run build        # type-check + production build into dist/
 
 - **Citizen** (`#/`): chat with the Intake agent in Marathi, Hindi or English. When the draft is
   complete, a confirmation card shows the category, department and expected time; the citizen can
-  correct the taluka/locality and optionally add a name and phone. After submitting, the page shows
+  correct the taluka/locality and optionally add a name, phone and email. After submitting, the page shows
   the grievance ID, the reply in the citizen's language, and what the agents did. *Track*
   (`#/track/GRV-…`) shows status, messages and history; a resolved case can be confirmed or disputed.
 - **Officer** (`#/officer`, `#/officer/GRV-…`): queue sorted by priority and SLA, filters for policy
@@ -22,6 +22,20 @@ npm run build        # type-check + production build into dist/
   with its confidence), every policy rule that fired, the safety-scan matches, similar past cases,
   a suggested duplicate, citizen details (unmasked for officers), work orders, messages and the full
   audit log (blocked attempts in red). Actions: approve & route, transfer, create a work order,
-  simulate the department's completion callback, resolve and close as an officer.
+  simulate the department's completion callback, resolve and close as an officer. Queue cards and
+  the detail panel also show the predicted breach risk, the citizen's sentiment, open alerts, the
+  incident group, and an *Agent trace* (Langfuse link when tracing is on, otherwise the hand-offs
+  from the audit log).
+- **Alerts** (`#/officer/alerts`): proactive alerts from the SLA agent (at risk, breached,
+  recurring problem) with the escalation sent; acknowledge, filter by status and kind.
+  *Run now* runs the scan; *Simulate +48 h* is a demo that evaluates as if two days had passed.
+- **Incidents** (`#/officer/incidents`): confirmed groups of reports about the same problem with
+  *Resolve all*, and the Duplicate agent's suggestions with *Confirm same incident*.
+- **Insights** (`#/officer/insights`): per-department open, overdue and at-risk counts against the
+  department's past breach rate and median time, and chronic locations.
+
+**Voice input:** the mic button in the citizen chat uses the browser's Web Speech API (Marathi,
+Hindi or English; Chrome or Edge). The browser sends the audio to its own speech service (the
+button's tooltip says so), and the text can be edited before sending. Nothing else leaves the machine.
 
 The officer view sends `X-Role: officer`. That is a placeholder until authentication is added.

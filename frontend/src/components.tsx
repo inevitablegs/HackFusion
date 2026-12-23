@@ -87,7 +87,9 @@ export function Notifications({ items }: { items: Notification[] }) {
   );
 }
 
-export function SlaLine({ sla }: { sla: { sla_days: number; due_at: string; hours_remaining: number; breached: boolean } }) {
+export function SlaLine({ sla, status }: { sla: { sla_days: number; due_at: string; hours_remaining: number; breached: boolean }; status?: string }) {
+  // A resolved or closed case no longer has a countdown.
+  if (status === "Resolved" || status === "Closed") return <span className="sla">SLA {sla.sla_days}d</span>;
   const h = sla.hours_remaining;
   const text = h >= 0 ? (h >= 48 ? `${Math.round(h / 24)} days left` : `${Math.round(h)} h left`) : `${Math.round(-h)} h overdue`;
   return (
@@ -95,4 +97,32 @@ export function SlaLine({ sla }: { sla: { sla_days: number; due_at: string; hour
       SLA {sla.sla_days}d · {text}
     </span>
   );
+}
+
+/** Predicted chance of missing the SLA (from past cases); a prediction, not a fact. */
+export function RiskBadge({ risk }: { risk: number | null | undefined }) {
+  if (risk == null) return null;
+  const level = risk >= 0.8 ? "high" : risk >= 0.6 ? "medium" : "low";
+  return (
+    <span className={`badge risk-${level}`} title="Predicted risk of missing the SLA at the last real-time check, from similar past cases (simulated scans do not change it)">
+      ⏱ breach risk {pct(risk)}
+    </span>
+  );
+}
+
+const SENTIMENT_ICON: Record<string, string> = { calm: "🙂", frustrated: "😕", distressed: "😟", angry: "😠" };
+
+export function SentimentBadge({ sentiment }: { sentiment: string | null | undefined }) {
+  if (!sentiment) return null;
+  return (
+    <span className={`badge sentiment-${sentiment}`} title="Citizen sentiment, as read by the Intake agent">
+      {SENTIMENT_ICON[sentiment] ?? "•"} {sentiment}
+    </span>
+  );
+}
+
+const ALERT_LABEL: Record<string, string> = { AT_RISK: "⚠ SLA at risk", BREACHED: "⛔ SLA breached", RECURRENCE: "↻ Recurring" };
+
+export function AlertBadge({ kind }: { kind: string }) {
+  return <span className={`badge alert-badge alert-${kind.toLowerCase()}`}>{ALERT_LABEL[kind] ?? kind}</span>;
 }

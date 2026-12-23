@@ -56,7 +56,9 @@ def precedents(session: Session, category_id: str) -> dict:
     }
 
 
-@observability.observe(name="agent.case_memory")
+@observability.observe(name="agent.case_memory", as_type="retriever", record=lambda r: None if r is None else {
+    "agreement": r.agreement, "precedents": r.precedents,
+    "cases": [{k: c[k] for k in ("grievance_id", "category_id", "similarity")} for c in r.cases]})
 def retrieve(session: Session, text: str, category_id: str | None) -> Retrieval | None:
     """None when search is unavailable (no embeddings): the blend then discounts the LLM."""
     try:

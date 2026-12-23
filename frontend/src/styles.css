@@ -197,3 +197,47 @@ label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.82rem; 
 .actor-human_officer { background: var(--ok-soft); color: var(--ok); }
 .actor-citizen { background: #f3e8ff; color: #6b21a8; }
 .audit td:last-child { max-width: 420px; }
+
+/* ---------------------------------------------------------------- Phase 3 */
+.subnav { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; margin-bottom: 0.8rem; }
+.subnav > button { background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 0.35rem 0.85rem; cursor: pointer; color: var(--ink); }
+.subnav > button.active { background: var(--surface); border-color: var(--line); box-shadow: var(--shadow); font-weight: 600; }
+.subnav-tools { margin-left: auto; display: flex; align-items: center; gap: 0.4rem; }
+.small-btn { padding: 0.2rem 0.6rem; font-size: 0.8rem; }
+.link { background: none; border: none; padding: 0; color: var(--brand); cursor: pointer; font-weight: 600; text-decoration: underline; }
+.risk-low { background: #eef1f5; color: var(--muted); }
+.risk-medium { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.risk-high { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+.sentiment-distressed, .sentiment-angry { background: #f3e8ff; color: #6b21a8; border-color: transparent; }
+.alert-badge.alert-at_risk { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.alert-badge.alert-breached { background: var(--bad); color: #fff; border-color: transparent; }
+.alert-badge.alert-recurrence { background: var(--brand-soft); color: var(--brand); border-color: transparent; }
+.alert-line { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0.45rem 0.7rem; border-radius: 8px; margin: 0.35rem 0; background: var(--bg); }
+.alert-line.alert-breached { background: var(--bad-soft); }
+.alert-line.alert-at_risk { background: var(--warn-soft); }
+.alert-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.alert-card { border: 1px solid var(--line); border-left-width: 4px; border-radius: 10px; padding: 0.6rem 0.8rem; display: flex; flex-direction: column; gap: 0.3rem; }
+.alert-card.alert-at_risk { border-left-color: var(--warn); }
+.alert-card.alert-breached { border-left-color: var(--bad); }
+.alert-card.alert-recurrence { border-left-color: var(--brand); }
+.incident { border: 1px solid var(--line); border-radius: 10px; padding: 0.6rem 0.8rem; margin-bottom: 0.6rem; display: flex; flex-direction: column; gap: 0.4rem; }
+.incident input { flex: 1; }
+.text-bad { color: var(--bad); font-weight: 600; }
+.text-warn { color: var(--warn); font-weight: 600; }
+.bar-cell { display: inline-flex; align-items: center; gap: 0.4rem; min-width: 120px; }
+.bar { display: inline-block; height: 8px; border-radius: 4px; background: var(--brand); max-width: 80px; }
+.bar-label { font-size: 0.8rem; color: var(--ink); }
+.insights { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.trace { list-style: none; padding: 0; margin: 0; border-left: 2px solid var(--line); }
+.trace li { padding: 0.3rem 0 0.4rem 0.8rem; position: relative; }
+.trace li::before { content: ""; position: absolute; left: -6px; top: 0.65rem; width: 10px; height: 10px; border-radius: 50%; background: var(--brand); }
+.trace li.trace-blocked::before { background: var(--bad); }
+.trace-agent { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--brand); margin-right: 0.4rem; }
+.trace-blocked .trace-agent, .trace-blocked .trace-action { color: var(--bad); }
+.trace-action { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.82rem; }
+.chip-line { margin: 0.15rem 0; }
+.voice { display: flex; flex-direction: column; gap: 0.3rem; }
+.mic { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 0.35rem 0.6rem; cursor: pointer; white-space: nowrap; }
+.mic-on { background: var(--bad); color: #fff; border-color: transparent; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: 0.7; } }
+@media (prefers-reduced-motion: reduce) { .mic-on { animation: none; } }

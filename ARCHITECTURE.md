@@ -44,7 +44,7 @@
 │  │ /categories  /departments  /grievances  /grievances/history  /work-orders         │   │
 │  │ /incident-groups  /alerts  /audit-logs  /notifications                            │   │
 │  └──────────────────────────────────────┬─────────────────────────────────────────────┘   │
-│  Services (all local): Embedding (e5-small) · STT (faster-whisper) · Scheduler (APScheduler)│
+│  Services (all local): Embedding (e5-small) · Scheduler (asyncio) · STT (browser speech) │
 └──────────────┬─────────────────────────┬────────────────────────┬────────────────────────┘
                │                         │                        │
      ┌─────────▼──────────┐   ┌──────────▼──────────────┐ ┌───────▼───────────────┐
@@ -73,7 +73,7 @@
 | ④ | **Duplicate / Incident** | Vector + rules (+ LLM yes/no check) | New grievance → `incident_group_id` candidate | Candidate = cosine ≥ 0.92 AND same taluka AND within 7 days (e5 scores are compressed: unrelated pairs have a median of 0.80, so 0.82 matched almost everything). Without embeddings: same category + taluka + locality. The link is **suggested**; an officer confirms it. Each grievance keeps its own ID. |
 | ⑤ | **Priority / Triage** | Formula + LLM urgency | → `priority_score 0–100` | `0.35·severity(default_priority) + 0.25·urgency(LLM) + 0.25·affected_population(group size, public-facility flag) + 0.15·vulnerability`. **Not** just the number of complaints. |
 | ⑥ | **Action** | LLM tool use (strict tools) | Gate decision + context → tool calls | Runs only on `AUTO_ALLOWED` cases. Tools: `assign_department`, `create_work_order` (fires the mock webhook), `notify_citizen`, `request_human_review`, bound to one grievance. There is **no** status/close/reject tool; any other tool name is refused and audited as `BLOCKED`. Fixed rules finish whatever the model skips. |
-| ⑦ | **SLA / Predictive** | Scheduled job + stats/ML + LLM explanation | Open grievances → `sla_alerts` | `due = submitted + sla_days`. Breach risk = historical P(duration > SLA \| dept, category, taluka), adjusted for elapsed time and current queue load. Alert if risk ≥ 0.6 or elapsed ≥ 70% of the SLA. **Recurrence:** ≥ 3 same subcategory + locality in 30 days → chronic-issue alert to the supervisor. |
+| ⑦ | **SLA / Predictive** | Scheduled job + statistics (no LLM) | Open grievances → `sla_alerts` + escalation work orders | `due = submitted + sla_days`. Breach risk = P(duration > SLA \| duration ≥ elapsed) over past cases of the same category (taluka-level when ≥ 8 cases), Laplace-smoothed, + up to 0.15 for a long department queue. **AT_RISK** if elapsed ≥ 50% of the SLA and risk ≥ 0.6, or elapsed ≥ 70%; **BREACHED** once overdue (priority +1 level). Both send an escalation to the department. **Recurrence:** ≥ 3 reports of the same category + locality in 30 days, or ≥ 3 past cases there → chronic-location alert. One alert per case or incident group; alerts close with the case. |
 | ⑧ | **Resolution & Dispute** | Code + LLM message drafting | Dept marks done → citizen asked to confirm | Confirm → `Closed` (actor AI_SYSTEM only if non-sensitive, otherwise HUMAN_OFFICER). Dispute → automatically `Reopened`, priority bumped, escalation to the supervisor. |
 
 ### Auto-resolved vs human-review paths
@@ -117,12 +117,12 @@ The PS does **not** prescribe a language, framework, database or frontend. Every
 | **Backend / mock API** | **FastAPI** + Pydantic + SQLModel/SQLAlchemy | Fast to build, auto OpenAPI docs (good for the README), same language as the AI code | Node + Express |
 | **Database** | **PostgreSQL 16 + pgvector** (Docker, local) | One database for relational data, vectors, and time/location filters in a single SQL query | SQLite + ChromaDB (simpler, weaker) |
 | **Embeddings** | **multilingual-e5-small** (`intfloat/multilingual-e5-small`, about 470 MB, local via sentence-transformers; `query:`/`passage:` prefixes) | Free, multilingual (Marathi/Hindi/English in one vector space), so a Marathi complaint matches English history. Embed the 800 history rows once and store them | `multilingual-e5-small` (lighter) |
-| **Speech-to-text** | **faster-whisper** local on the RTX 3050 (`large-v3-turbo` or `medium`, int8) | Free, offline, handles Hindi and Marathi | Browser Web Speech API (free, Chrome); Groq's free Whisper endpoint |
+| **Speech-to-text** | Browser **Web Speech API** (as built: mr-IN / hi-IN / en-IN, Chrome or Edge; audio goes to the browser's speech service, disclosed in the UI) | Free, nothing to install, text is editable before sending | faster-whisper on the RTX 3050 (fully offline); Groq's free Whisper endpoint |
 | **Text-to-speech** (bonus) | Browser `speechSynthesis` | Free; reads replies aloud for accessibility | — |
 | **Observability** | **Langfuse Cloud, free Hobby plan** (Python SDK, `@observe` on every agent) | Mandatory. One trace per grievance, spans per agent, public share link. Self-hosting is also free but too heavy for a 16 GB laptop, and judges need a public link | LangSmith free developer plan |
-| **Scheduler** | APScheduler inside FastAPI | Runs the SLA/predictive agent every few minutes | Celery + Redis (overkill) |
-| **Predictive model** | Empirical breach rates + scikit-learn (logistic regression / gradient boosting on history) | Explainable, trains in seconds on 800 rows | Pure rule-based |
-| **Workflow automation** | **n8n** (Docker), one webhook per `MOCK-WEBHOOK-Dxxx` | The PS names it; visual flows look good in the demo | Zapier, or a plain FastAPI mock receiver |
+| **Scheduler** | An asyncio loop inside FastAPI (as built; APScheduler was not needed) | Runs the SLA/predictive agent every `SLA_SCAN_MINUTES` | Celery + Redis (overkill) |
+| **Predictive model** | Conditional empirical breach rates on history (as built: no scikit-learn) | Explainable in one sentence ("85% of comparable past cases, still open at this age, breached"), nothing to train | Logistic regression / gradient boosting on history |
+| **Workflow automation** | Built-in FastAPI mock receiver (`/api/mock-departments/webhook/{id}`, as built); **n8n** optional via a compose profile | Works with nothing extra running; n8n stays available for a visual demo | Zapier |
 | **Notifications** (bonus) | Mailpit (local SMTP inbox, shown in the demo) / Gmail SMTP with an app password; **Telegram bot** (Bot API is free) | Real-looking confirmations at no cost | Twilio WhatsApp sandbox (free trial; skip if it asks for payment) |
 | **Frontend** | **React + Vite + TypeScript**, Tailwind + shadcn/ui, TanStack Query | Fast UI for both apps | Next.js |
 | **Maps** (bonus) | Leaflet + OpenStreetMap, taluka-level heat circles | GIS hotspot bonus; taluka level avoids exact locations | — |
@@ -140,7 +140,7 @@ The PS does **not** prescribe a language, framework, database or frontend. Every
 |---|---|---|
 | LLM | Gemini free tier → Groq free tier → Ollama local | ₹0 |
 | Embeddings | multilingual-e5-small on the laptop | ₹0 |
-| Speech-to-text | faster-whisper on the laptop GPU | ₹0 |
+| Speech-to-text | Browser Web Speech API (faster-whisper as the offline option) | ₹0 |
 | Database + vectors | PostgreSQL + pgvector in Docker | ₹0 |
 | Observability (public trace link) | Langfuse Cloud Hobby plan | ₹0 |
 | Webhooks / automation | n8n self-hosted in Docker | ₹0 |

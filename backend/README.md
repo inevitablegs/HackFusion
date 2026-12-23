@@ -1,15 +1,16 @@
-# Backend: Mock API, data foundation and agents (Phases 1–2)
+# Backend: Mock API, data foundation and agents (Phases 1–3)
 
 The mock backend ("CMS") plus the agents that use it as tools. It serves the three provided
 datasets, stores live grievances, enforces the safety rules, and audit-logs every action.
-**Everything runs locally:** the database is bound to `127.0.0.1`, webhooks are only logged,
-and Langfuse stays off until you add keys. The only outside call is to an LLM provider, and
-only once you configure one (see *Agents* below).
+**Everything runs locally:** the database, the mail catcher and the mock department receiver are
+all on `127.0.0.1`. Webhooks are only logged unless you point them at the built-in receiver, and
+Langfuse stays off until you add keys. The only outside calls are to an LLM provider and to
+Langfuse, and only once you configure them (see *Agents* and *Tracing* below).
 
 ## Setup (Windows, from the project root)
 
 ```powershell
-docker compose up -d db                     # Postgres 16 + pgvector on 127.0.0.1:5432
+docker compose up -d db mailpit             # Postgres 16 + pgvector on 127.0.0.1:5432 · Mailpit on :1025 (UI :8025)
 
 cd backend
 uv venv .venv --python 3.12
@@ -23,6 +24,9 @@ pytest                                      # uses a separate hackfusion_test da
 ```
 
 Optional: copy `../.env.example` to `../.env` to change settings. The defaults work as they are.
+For the full Phase 3 demo set `WEBHOOK_BASE_URL=http://127.0.0.1:8010/api/mock-departments` (work
+orders are POSTed to the built-in department receiver) and `SMTP_HOST=127.0.0.1` (citizen emails land
+in Mailpit at http://127.0.0.1:8025). An optional n8n container is in `docker compose --profile n8n`.
 
 ## API
 
@@ -43,7 +47,15 @@ Optional: copy `../.env.example` to `../.env` to change settings. The defaults w
 | POST | `/api/chat/{id}/confirm` | added | Citizen confirms the draft card → full agent pipeline |
 | POST | `/api/grievances/{id}/link-incident` | added | Officer confirms a suggested duplicate (agents only suggest) |
 | POST | `/api/work-orders/{id}/complete` | added | Simulated department callback: routine case → Resolved by SYSTEM |
-| POST/GET | `/api/notifications` | added | Citizen messages (stored in-app, mr/hi/en templates) |
+| POST/GET | `/api/notifications` | added | Citizen messages: in-app, email (if SMTP is set), WhatsApp simulated |
+| GET | `/api/grievances/{id}/trace` | added | Agent hand-offs from the audit log + Langfuse trace link |
+| POST | `/api/sla/scan` | added | Run the predictive SLA agent now (`?hours_ahead=48` = demo simulation) |
+| GET | `/api/alerts` | added | Proactive alerts (`status, kind, department_id, grievance_id`) |
+| PATCH | `/api/alerts/{id}/ack` | added | Officer acknowledges an alert |
+| GET | `/api/insights` | added | Department bottlenecks + chronic locations |
+| GET | `/api/incidents` | added | Confirmed incident groups + duplicate suggestions |
+| POST | `/api/incidents/{group}/resolve` | added | Resolve every report in an incident (each citizen notified) |
+| POST/GET | `/api/mock-departments/webhook/{id}`, `/deliveries` | added | Built-in mock department receiver |
 
 ### Rules the API enforces
 
@@ -83,6 +95,35 @@ later:      ⑧ department callback → Resolved → citizen confirms (Closed) o
   human-only case.
 - **Tests** use a fake LLM (`tests/fakes.py`) and blank every provider key, so they never call out.
 
+## Supervision (Phase 3)
+
+- **⑦ Predictive SLA agent** (`app/agents/sla.py`, statistics, no LLM). For an open case of age *t*,
+  breach risk = P(duration > SLA | duration ≥ t) over past cases of the same category, using the
+  taluka's cases when there are at least 8, with Laplace smoothing, plus up to +0.15 when the
+  department has a long open queue. **AT_RISK** when ≥ 50 % of the SLA has passed and risk ≥ 0.6, or
+  ≥ 70 % has passed; **BREACHED** once overdue (priority goes up one level). Both send an ESCALATION
+  work order to the department *before* or right at the deadline. **RECURRENCE** when the same problem is
+  reported 3+ times at the same place in 30 days, or the location already has 3+ past cases.
+- One alert per case (or per incident group, so linked reports share one escalation). Alerts close
+  automatically when the case is resolved. Officers can acknowledge them.
+- The scan runs every `SLA_SCAN_MINUTES` (default 5) in the API process, and on demand from the
+  officer console. *Simulate +48 h* evaluates as if time had passed; those alerts are marked
+  `simulated` and audited as `SLA_SIMULATED`, and they do not change the stored risk.
+- **Incidents:** an officer confirms a suggested duplicate; groups merge, each citizen gets a "linked"
+  message and keeps their own ID, and *Resolve all* resolves every report individually.
+- **Notifications:** every message is stored in-app; it is also emailed through SMTP (Mailpit locally)
+  when the citizen gave an email, and marked `whatsapp(simulated)` when they gave a phone.
+
+## Tracing (Langfuse)
+
+Off by default. With `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (free cloud account) each chat turn
+and each confirm becomes one trace (`intake.turn`, `grievance.pipeline`) with a span per agent
+(`agent.intake`, `agent.case_memory`, `agent.policy_gate`, `agent.duplicate`, `agent.priority`,
+`agent.action`) and one generation per LLM call (`llm.chat`). Spans record structured outputs only;
+phone numbers and emails are scrubbed. The pipeline trace is made **public** and its URL is stored
+on the grievance (`ai_details.trace_url`), so the officer console links straight to it. Without keys,
+the console shows the same hand-offs from the audit log.
+
 ## Layout
 
 ```
@@ -90,16 +131,18 @@ app/
   main.py            FastAPI app
   config.py          settings (.env)
   db.py              engine, init_db (pgvector, tables, sequences, HNSW indexes)
-  models.py          tables: reference data + grievances, events, work orders, audit logs
+  models.py          tables: reference data + grievances, events, work orders, audit logs, SLA alerts, webhook deliveries
   schemas.py         request/response bodies, ActorFields (audit-field validation)
   policy.py          deterministic policy gate
   lifecycle.py       status transitions + 403 guard
   audit.py           audit-log helper
   llm.py             LLM client: Gemini → Groq → Ollama fallback (httpx)
   orchestrator.py    code-controlled agent pipeline (chat turn, confirm)
-  agents/            intake · rag (case memory + blend) · safety · duplicate · triage · action · resolution
+  agents/            intake · rag (case memory + blend) · safety · duplicate · triage · action · resolution · sla
   routers/           reference · grievances · operations (work orders, notifications, audit logs, health) · chat
-  services/          embeddings · history search · work orders · notifications · observability · webhooks
+                     · supervision (SLA scan, alerts, insights, incidents, mock department receiver)
+  services/          embeddings · history search · work orders · notifications (in-app, email, WhatsApp sim)
+                     · observability (Langfuse) · webhooks
 scripts/             seed.py · embed_history.py
-tests/               API + policy tests · agent tests with a fake LLM
+tests/               API + policy tests · agent tests with a fake LLM · Phase 3 (SLA, alerts, incidents, channels)
 ```

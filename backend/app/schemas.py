@@ -192,6 +192,7 @@ class GrievanceOut(BaseModel):
     sla: SlaOut
     citizen: CitizenOut | None
     ai_summary: str | None = None
+    breach_risk: float | None = Field(default=None, description="Latest SLA breach risk (0-1) from the predictive agent")
     ai_details: dict | None = Field(default=None, description="Agent evidence; officer view only")
     events: list[EventOut] = []
 
@@ -260,7 +261,6 @@ class LinkIncidentIn(ActorFields):
 class NotificationIn(ActorFields):
     grievance_id: str
     message: str = Field(min_length=1, max_length=2000)
-    channel: Literal["in_app"] = "in_app"
     language: str | None = None
 
 
@@ -338,3 +338,58 @@ class ConfirmOut(BaseModel):
     reply: str
     grievance: GrievanceOut
     actions: list[AgentAction]
+
+
+# ---------------------------------------------------------------- Phase 3: alerts, incidents, webhooks
+
+
+class AlertOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: str
+    grievance_id: str
+    department_id: str
+    risk: float | None
+    message: str
+    details: dict
+    status: str
+    escalation_work_order_id: str | None
+    simulated: bool
+    created_at: datetime
+    acknowledged_at: datetime | None
+    acknowledged_by: str | None
+
+
+class OfficerAction(ActorFields):
+    actor: Literal["HUMAN_OFFICER"] = "HUMAN_OFFICER"
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class WebhookDeliveryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    webhook_id: str
+    work_order_id: str | None
+    payload: dict
+    received_at: datetime
+
+
+class TraceStep(BaseModel):
+    at: datetime
+    actor: str
+    agent: str | None
+    action: str
+    target: str | None
+    model: str | None
+    confidence: float | None
+    policy_rule: str | None
+    outcome: str
+    summary: str | None
+
+
+class TraceOut(BaseModel):
+    grievance_id: str
+    trace_url: str | None = Field(description="Public Langfuse trace, when tracing is on")
+    steps: list[TraceStep]

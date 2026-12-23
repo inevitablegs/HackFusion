@@ -17,10 +17,10 @@ from sqlmodel import Session, select
 from app import audit, lifecycle, policy
 from app.config import get_settings
 from app.db import get_session, next_id, utcnow
-from app.models import Category, Citizen, Department, Grievance, GrievanceEvent, HistoryCase
+from app.models import AuditLog, Category, Citizen, Department, Grievance, GrievanceEvent, HistoryCase
 from app.schemas import (
     ActorFields, AssignIn, CitizenOut, EventOut, GrievanceCreate, GrievanceList, GrievanceOut,
-    HistoryCaseOut, HistorySearchOut, LinkIncidentIn, SlaOut, StatusIn,
+    HistoryCaseOut, HistorySearchOut, LinkIncidentIn, SlaOut, StatusIn, TraceOut, TraceStep,
 )
 from app.services import embeddings, history, notifications
 
@@ -95,6 +95,7 @@ def to_out(session: Session, g: Grievance, role: Role, with_events: bool = False
         ),
         citizen=citizen_view(citizen, g, role),
         ai_summary=g.ai_summary,
+        breach_risk=g.breach_risk,
         ai_details=g.ai_details if role == "officer" else None,
         events=events,
     )
@@ -332,6 +333,21 @@ def change_status(
     return to_out(session, g, x_role, with_events=True)
 
 
+@router.get("/grievances/{id}/trace", response_model=TraceOut, summary="Agent hand-offs for one grievance")
+def grievance_trace(id: str, session: Session = Depends(get_session)):
+    """Local chain of decisions: intake turns, policy gate, retrieval, priority, actions, alerts.
+
+    Built from the audit log, so it works without Langfuse. `trace_url` links the Langfuse trace when tracing is on.
+    """
+    g = get_grievance_or_404(session, id)
+    targets = [g.id] + ([g.ai_details["chat_session_id"]] if (g.ai_details or {}).get("chat_session_id") else [])
+    rows = session.exec(select(AuditLog).where(AuditLog.target_id.in_(targets)).order_by(AuditLog.id)).all()
+    steps = [TraceStep(at=r.timestamp, actor=r.actor, agent=r.agent_name, action=r.action, target=r.target_id,
+                       model=r.model, confidence=r.confidence, policy_rule=r.policy_rule, outcome=r.outcome,
+                       summary=r.reasoning) for r in rows]
+    return TraceOut(grievance_id=g.id, trace_url=(g.ai_details or {}).get("trace_url"), steps=steps)
+
+
 @router.post("/grievances/{id}/link-incident", response_model=GrievanceOut,
              summary="Confirm that two grievances are the same incident (officer)")
 def link_incident(id: str, body: LinkIncidentIn, x_role: Role = Header("public"), session: Session = Depends(get_session)):
@@ -341,9 +357,22 @@ def link_incident(id: str, body: LinkIncidentIn, x_role: Role = Header("public")
     if g.id == other.id:
         raise HTTPException(422, "A grievance cannot be linked to itself.")
     group = other.incident_group_id or g.incident_group_id or f"INC-{other.id.removeprefix('GRV-')}"
-    for x in (g, other):
+    # Merge whole groups, so linking never leaves earlier members behind.
+    old_groups = {x.incident_group_id for x in (g, other) if x.incident_group_id and x.incident_group_id != group}
+    members = {g.id: g, other.id: other}
+    if old_groups:
+        for x in session.exec(select(Grievance).where(Grievance.incident_group_id.in_(old_groups))).all():
+            members[x.id] = x
+    newly_linked = [x for x in members.values() if x.incident_group_id != group]
+    for x in members.values():
         x.incident_group_id = group
         session.add(x)
+    size = len(members) + len(session.exec(select(Grievance.id).where(
+        Grievance.incident_group_id == group, Grievance.id.not_in(list(members)))).all())
+    for x in newly_linked:  # no silent merge: each citizen hears about it and keeps their own ID
+        lang = notifications.language_for(session, x)
+        notifications.send(session, x, notifications.render("linked", lang, id=x.id, group=group, n=size - 1),
+                           language=lang, action="notify_citizen:linked")
     audit.record(session, body, "link_incident", g.id, reasoning=body.reasoning or f"{g.id} + {other.id} -> {group}")
     session.commit()
     session.refresh(g)

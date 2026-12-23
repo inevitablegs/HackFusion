@@ -69,6 +69,7 @@ export interface AiDetails {
   duplicate_candidate?: { grievance_id: string; similarity: number | null; method: string } | null;
   priority?: Record<string, unknown>;
   review_reason?: string;
+  trace_url?: string | null;
 }
 
 export interface Grievance {
@@ -104,6 +105,7 @@ export interface Grievance {
   sla: { sla_days: number; due_at: string; hours_remaining: number; breached: boolean };
   citizen: { id: string | null; name: string | null; phone: string | null; email: string | null; masked: boolean } | null;
   ai_summary: string | null;
+  breach_risk: number | null;
   ai_details: AiDetails | null;
   events: EventOut[];
 }
@@ -162,7 +164,80 @@ export interface Health {
   llm_providers: string[];
   langfuse_tracing: boolean;
   webhooks: string;
+  email: string;
+  sla_scan_minutes: number;
   confidence_threshold: number;
+}
+
+export interface Alert {
+  id: number;
+  kind: "AT_RISK" | "BREACHED" | "RECURRENCE";
+  grievance_id: string;
+  department_id: string;
+  risk: number | null;
+  message: string;
+  details: Record<string, unknown>;
+  status: "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
+  escalation_work_order_id: string | null;
+  simulated: boolean;
+  created_at: string;
+  acknowledged_at: string | null;
+  acknowledged_by: string | null;
+}
+
+export interface IncidentMember {
+  id: string;
+  status: Status;
+  category_id: string;
+  subcategory: string;
+  taluka: string | null;
+  locality: string | null;
+  priority: string;
+  submitted_at: string;
+  sensitive: boolean;
+}
+
+export interface Incidents {
+  groups: { incident_group_id: string; size: number; open: number; members: IncidentMember[] }[];
+  suggestions: { grievance_id: string; candidate_id: string; similarity: number | null; method: string; subcategory: string; taluka: string | null }[];
+}
+
+export interface DeptInsight {
+  department_id: string;
+  department_name: string;
+  open: number;
+  overdue: number;
+  at_risk: number;
+  open_alerts: number;
+  history_cases: number;
+  history_breach_rate: number | null;
+  history_median_days: number | null;
+}
+
+export interface Insights {
+  departments: DeptInsight[];
+  chronic_locations: { subcategory: string; taluka: string; locality: string; past_cases: number }[];
+  note: string;
+}
+
+export interface TraceStep {
+  at: string;
+  actor: string;
+  agent: string | null;
+  action: string;
+  target: string | null;
+  model: string | null;
+  confidence: number | null;
+  policy_rule: string | null;
+  outcome: string;
+  summary: string | null;
+}
+
+export interface ScanResult {
+  checked: number;
+  raised: { kind: string; grievance_id: string; risk: number | null }[];
+  as_of: string;
+  simulated: boolean;
 }
 
 export class ApiError extends Error {
@@ -220,6 +295,14 @@ export const api = {
     call<WorkOrder>("POST", "/api/work-orders", { ...OFFICER, grievance_id, kind, instructions }),
   completeWorkOrder: (id: string, note: string) =>
     call<{ outcome: string }>("POST", `/api/work-orders/${id}/complete`, { actor: "SYSTEM", note }),
+  trace: (id: string) => call<{ grievance_id: string; trace_url: string | null; steps: TraceStep[] }>("GET", `/api/grievances/${id}/trace`),
+  alerts: (params: Record<string, string> = {}) => call<Alert[]>("GET", `/api/alerts?${new URLSearchParams(params)}`),
+  ackAlert: (id: number, note?: string) => call<Alert>("PATCH", `/api/alerts/${id}/ack`, { ...OFFICER, note }),
+  scan: (hours_ahead = 0) => call<ScanResult>("POST", `/api/sla/scan?hours_ahead=${hours_ahead}`),
+  insights: () => call<Insights>("GET", "/api/insights"),
+  incidents: () => call<Incidents>("GET", "/api/incidents"),
+  resolveIncident: (group: string, note: string) =>
+    call<{ members: { id: string; result: string }[] }>("POST", `/api/incidents/${group}/resolve`, { ...OFFICER, note }),
   linkIncident: (id: string, other_id: string) =>
     call<Grievance>("POST", `/api/grievances/${id}/link-incident`, { ...OFFICER, other_id }, true),
 };

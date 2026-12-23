@@ -141,6 +141,9 @@ class Grievance(SQLModel, table=True):
     # Phase 2: what the agents found, shown to officers as evidence (never as fact).
     ai_summary: str | None = None
     ai_details: dict | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
+    # Phase 3: latest SLA breach risk from the predictive agent (0-1).
+    breach_risk: float | None = None
+    risk_checked_at: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
     embedding: list[float] | None = Field(default=None, sa_column=Column(Vector(EMBEDDING_DIM)))
 
 
@@ -224,3 +227,36 @@ class ChatSession(SQLModel, table=True):
     grievance_id: str | None = Field(default=None, foreign_key="grievances.id")
     created_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
     updated_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
+
+
+class SlaAlert(SQLModel, table=True):
+    """⑦ Proactive alerts for supervisors: at risk of breaching, breached, or a recurring problem."""
+
+    __tablename__ = "sla_alerts"
+
+    id: int | None = Field(default=None, primary_key=True)
+    key: str = Field(sa_column=Column(String, nullable=False, unique=True))  # one alert per case+kind / cluster
+    kind: str = Field(index=True)  # AT_RISK | BREACHED | RECURRENCE
+    grievance_id: str = Field(foreign_key="grievances.id", index=True)
+    department_id: str = Field(foreign_key="departments.department_id", index=True)
+    risk: float | None = None
+    message: str
+    details: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
+    status: str = Field(default="OPEN", index=True)  # OPEN | ACKNOWLEDGED | RESOLVED (case finished)
+    escalation_work_order_id: str | None = None
+    simulated: bool = False  # raised by a demo scan with hours_ahead > 0
+    created_at: datetime = Field(default_factory=utcnow, sa_column=_ts(index=True))
+    acknowledged_at: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    acknowledged_by: str | None = None
+
+
+class WebhookDelivery(SQLModel, table=True):
+    """What the built-in mock department receiver got (stands in for n8n / a department system)."""
+
+    __tablename__ = "webhook_deliveries"
+
+    id: int | None = Field(default=None, primary_key=True)
+    webhook_id: str = Field(index=True)
+    work_order_id: str | None = Field(default=None, index=True)
+    payload: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
+    received_at: datetime = Field(default_factory=utcnow, sa_column=_ts())

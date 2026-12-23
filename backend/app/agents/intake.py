@@ -248,7 +248,9 @@ def _lenient(text: str | None, category_ids: set[str]) -> IntakeOutput | None:
         return None
 
 
-@observability.observe(name="agent.intake")
+@observability.observe(name="agent.intake", as_type="agent", record=lambda r: {
+    "language": r.language, "draft": r.draft, "missing": r.missing, "source": r.source, "model": r.model,
+    "attempts": r.attempts})
 def run(llm: LLM | None, session: Session, conversation: list[dict]) -> IntakeResult:
     categories = session.exec(select(Category).order_by(Category.category_id)).all()
     category_ids = {c.category_id for c in categories}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, TALUKAS, type ChatOut, type ConfirmOut, type Grievance, type Notification } from "../api";
 import { AiTag, DecisionBadge, ErrorNote, Notifications, Section, SlaLine, StatusBadge, Timeline } from "../components";
+import { listen, VOICE_LANGS, voiceSupported } from "./voice";
 
 const EXAMPLES = [
   { lang: "मराठी", text: "आमच्या गल्लीत पाण्याची पाईपलाईन फुटली आहे, तीन दिवसांपासून पाणी वाया जात आहे." },
@@ -35,6 +36,29 @@ function ChatPanel({ onFiled }: { onFiled: (id: string) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ConfirmOut | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const [voiceLang, setVoiceLang] = useState("mr-IN");
+  const [listening, setListening] = useState(false);
+  const stopRef = useRef<(() => void) | null>(null);
+  const baseTextRef = useRef("");
+
+  function toggleVoice() {
+    if (listening) {
+      stopRef.current?.();
+      return;
+    }
+    setError(null);
+    baseTextRef.current = text ? `${text.trim()} ` : "";
+    setListening(true);
+    stopRef.current = listen(
+      voiceLang,
+      (spoken) => setText(baseTextRef.current + spoken),
+      (err) => {
+        setListening(false);
+        stopRef.current = null;
+        if (err) setError(err);
+      },
+    );
+  }
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -75,7 +99,7 @@ function ChatPanel({ onFiled }: { onFiled: (id: string) => void }) {
         <h2>File a grievance</h2>
         {(chat || result) && <button className="btn-ghost" onClick={reset}>New grievance</button>}
       </div>
-      <p className="muted small">Write in Marathi, Hindi or English. The assistant asks for anything missing.</p>
+      <p className="muted small">Write or speak in Marathi, Hindi or English. The assistant asks for anything missing.</p>
 
       <div className="messages" aria-live="polite">
         {!chat && !pending && (
@@ -111,6 +135,18 @@ function ChatPanel({ onFiled }: { onFiled: (id: string) => void }) {
 
       {!result && (
         <form className="composer" onSubmit={onSubmit}>
+          {voiceSupported() && (
+            <div className="voice">
+              <select value={voiceLang} onChange={(e) => setVoiceLang(e.target.value)} aria-label="Voice language" disabled={listening}>
+                {VOICE_LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
+              </select>
+              <button type="button" className={`mic ${listening ? "mic-on" : ""}`} onClick={toggleVoice}
+                      aria-pressed={listening} disabled={busy}
+                      title="Speak your complaint. The browser's speech service turns it into text; you can edit it before sending.">
+                {listening ? "■ Stop" : "🎤 Speak"}
+              </button>
+            </div>
+          )}
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -120,7 +156,7 @@ function ChatPanel({ onFiled }: { onFiled: (id: string) => void }) {
             maxLength={2000}
             disabled={busy}
           />
-          <button className="btn" disabled={busy || !text.trim()}>Send</button>
+          <button className="btn" disabled={busy || listening || !text.trim()}>Send</button>
         </form>
       )}
     </div>
@@ -133,6 +169,7 @@ function ConfirmCard({ chat, onDone }: { chat: ChatOut; onDone: (r: ConfirmOut) 
   const [locality, setLocality] = useState(d.locality ?? "");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -143,6 +180,7 @@ function ConfirmCard({ chat, onDone }: { chat: ChatOut; onDone: (r: ConfirmOut) 
       const citizen: Record<string, string> = {};
       if (name.trim()) citizen.name = name.trim();
       if (phone.trim()) citizen.phone = phone.trim();
+      if (email.trim()) citizen.email = email.trim();
       onDone(await api.confirm(chat.session_id, {
         taluka, locality, citizen: Object.keys(citizen).length ? citizen : undefined,
       }));
@@ -194,6 +232,10 @@ function ConfirmCard({ chat, onDone }: { chat: ChatOut; onDone: (r: ConfirmOut) 
           Phone <span className="muted">(optional)</span>
           <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" maxLength={15} />
         </label>
+        <label>
+          E-mail <span className="muted">(optional, for updates)</span>
+          <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" maxLength={120} />
+        </label>
       </div>
       <ErrorNote error={error} />
       <button className="btn btn-wide" onClick={confirm} disabled={busy}>
@@ -222,7 +264,7 @@ function Filed({ result }: { result: ConfirmOut }) {
       <div className="row gap">
         <StatusBadge status={g.status} />
         <DecisionBadge decision={g.policy_decision} />
-        <SlaLine sla={g.sla} />
+        <SlaLine sla={g.sla} status={g.status} />
       </div>
       <details className="actions">
         <summary>What the system did ({result.actions.length} steps)</summary>
@@ -298,7 +340,7 @@ function TrackPanel({ initialId }: { initialId: string }) {
             </div>
             <div className="col-end">
               <StatusBadge status={g.status} />
-              <SlaLine sla={g.sla} />
+              <SlaLine sla={g.sla} status={g.status} />
             </div>
           </div>
 

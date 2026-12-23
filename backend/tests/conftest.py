@@ -7,6 +7,9 @@ os.environ["DATABASE_URL"] = os.environ.get(
 )
 os.environ["EMBEDDINGS_ENABLED"] = "false"
 os.environ["N8N_BASE_URL"] = ""
+os.environ["WEBHOOK_BASE_URL"] = ""
+os.environ["SMTP_HOST"] = ""
+os.environ["SLA_SCAN_MINUTES"] = "0"
 os.environ["LANGFUSE_PUBLIC_KEY"] = ""
 os.environ["LANGFUSE_SECRET_KEY"] = ""
 os.environ["CONFIDENCE_THRESHOLD"] = "0.80"
@@ -47,7 +50,8 @@ def engine():
 def clean_operational_tables(engine):
     with engine.begin() as conn:
         conn.execute(text(
-            "TRUNCATE audit_logs, grievance_events, work_orders, grievances, citizens RESTART IDENTITY CASCADE"
+            "TRUNCATE audit_logs, grievance_events, work_orders, notifications, chat_sessions, sla_alerts, "
+            "webhook_deliveries, grievances, citizens RESTART IDENTITY CASCADE"
         ))
     yield
 

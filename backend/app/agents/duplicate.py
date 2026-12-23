@@ -22,7 +22,7 @@ WINDOW = timedelta(days=7)
 MIN_SIMILARITY = 0.92
 
 
-@observability.observe(name="agent.duplicate")
+@observability.observe(name="agent.duplicate", record=lambda r: r or {"duplicate": None})
 def find_candidate(session: Session, g: Grievance) -> dict | None:
     if not g.taluka:
         return None

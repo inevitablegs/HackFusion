@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  api, ApiError, fmtTime, pct, type AuditLog, type Department, type Grievance, type Notification, type WorkOrder,
+  api, ApiError, fmtTime, pct, type Alert, type AuditLog, type Department, type Grievance, type Notification,
+  type TraceStep, type WorkOrder,
 } from "../api";
 import {
-  AiTag, DecisionBadge, ErrorNote, Notifications, PriorityBadge, Section, SlaLine, StatusBadge, Timeline,
+  AiTag, AlertBadge, DecisionBadge, ErrorNote, Notifications, PriorityBadge, RiskBadge, Section, SentimentBadge,
+  SlaLine, StatusBadge, Timeline,
 } from "../components";
+import { AlertsView, IncidentsView, InsightsView } from "./Supervision";
+
+type Tab = "queue" | "alerts" | "incidents" | "insights";
 
 const PRIO = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
 const byUrgency = (a: Grievance, b: Grievance) =>
@@ -12,12 +17,70 @@ const byUrgency = (a: Grievance, b: Grievance) =>
   (b.priority_score ?? 0) - (a.priority_score ?? 0) ||
   a.sla.hours_remaining - b.sla.hours_remaining;
 
+const TABS: Tab[] = ["queue", "alerts", "incidents", "insights"];
+// Deep links: #/officer/alerts, #/officer/incidents, #/officer/insights open a tab;
+// #/officer/GRV-2026-00001 opens a case in the queue.
+const hashPart = () => location.hash.split("/")[2] || "";
+const tabFromHash = (): Tab => (TABS.includes(hashPart() as Tab) ? (hashPart() as Tab) : "queue");
+
 export default function Officer() {
+  const [tab, setTabState] = useState<Tab>(tabFromHash);
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    if (t !== "queue" || TABS.includes(hashPart() as Tab)) history.replaceState(null, "", t === "queue" ? "#/officer" : `#/officer/${t}`);
+  };
+  const [openAlerts, setOpenAlerts] = useState<Alert[]>([]);
+  const [queueKey, setQueueKey] = useState(0);
+  const [scanInfo, setScanInfo] = useState<string | null>(null);
+
+  const loadAlerts = useCallback(() => { api.alerts({ status: "OPEN" }).then(setOpenAlerts, () => undefined); }, []);
+  useEffect(() => { loadAlerts(); }, [loadAlerts, queueKey]);
+
+  const openCase = (gid: string) => {
+    history.replaceState(null, "", `#/officer/${gid}`);
+    setTabState("queue");
+    setQueueKey((k) => k + 1);
+  };
+
+  async function scan(hours: number) {
+    try {
+      const r = await api.scan(hours);
+      setScanInfo(`${r.simulated ? `Simulated +${hours} h: ` : ""}checked ${r.checked} open cases, ${r.raised.length} new alert(s).`);
+      setQueueKey((k) => k + 1);
+    } catch (e) {
+      setScanInfo(e instanceof ApiError ? e.message : "Scan failed");
+    }
+  }
+
+  return (
+    <div>
+      <div className="subnav">
+        {TABS.map((t) => (
+          <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
+            {t === "queue" ? "Queue" : t === "alerts" ? `Alerts${openAlerts.length ? ` (${openAlerts.length})` : ""}` : t === "incidents" ? "Incidents" : "Insights"}
+          </button>
+        ))}
+        <span className="subnav-tools">
+          <span className="muted small">Predictive SLA check:</span>
+          <button className="btn-ghost" onClick={() => scan(0)} title="Run the SLA / predictive agent now">Run now</button>
+          <button className="btn-ghost" onClick={() => scan(48)} title="Demo: evaluate as if 48 hours had passed (alerts are marked simulated)">Simulate +48 h</button>
+        </span>
+      </div>
+      {scanInfo && <div className="info">{scanInfo}</div>}
+      {tab === "queue" && <Queue key={queueKey} alerts={openAlerts} onChanged={loadAlerts} />}
+      {tab === "alerts" && <AlertsView onOpen={openCase} onChanged={loadAlerts} />}
+      {tab === "incidents" && <IncidentsView onOpen={openCase} />}
+      {tab === "insights" && <InsightsView />}
+    </div>
+  );
+}
+
+function Queue({ alerts, onChanged: onAlertsChanged }: { alerts: Alert[]; onChanged: () => void }) {
   const [items, setItems] = useState<Grievance[]>([]);
   const [decision, setDecision] = useState("");
   const [status, setStatus] = useState("open");
   // Deep link: #/officer/GRV-2026-00001 opens that case.
-  const [selected, setSelectedState] = useState<string | null>(() => location.hash.split("/")[2] || null);
+  const [selected, setSelectedState] = useState<string | null>(() => (TABS.includes(hashPart() as Tab) ? null : hashPart() || null));
   const setSelected = (gid: string) => {
     setSelectedState(gid);
     history.replaceState(null, "", `#/officer/${gid}`);
@@ -40,6 +103,8 @@ export default function Officer() {
   }, [decision, status]);
 
   useEffect(() => { refresh(); }, [refresh]);
+  const changed = () => { refresh(); onAlertsChanged(); };
+  const alertsFor = (gid: string) => alerts.filter((a) => a.grievance_id === gid);
   useEffect(() => { api.departments().then(setDepartments, () => undefined); }, []);
 
   const review = items.filter((g) => g.policy_decision === "HUMAN_REVIEW" && g.status === "Submitted").length;
@@ -81,12 +146,18 @@ export default function Officer() {
                 <div className="small">{g.subcategory}</div>
                 <div className="row between small">
                   <span className="muted">{g.taluka ?? "–"} · {g.department_id}</span>
-                  <SlaLine sla={g.sla} />
+                  <SlaLine sla={g.sla} status={g.status} />
                 </div>
                 <div className="row gap">
                   <StatusBadge status={g.status} />
                   <DecisionBadge decision={g.policy_decision} />
                   {g.sensitive && <span className="badge sensitive">🔒 sensitive</span>}
+                  {g.incident_group_id && <span className="badge">{g.incident_group_id}</span>}
+                </div>
+                <div className="row gap">
+                  {!["Resolved", "Closed"].includes(g.status) && <RiskBadge risk={g.breach_risk} />}
+                  <SentimentBadge sentiment={g.sentiment} />
+                  {alertsFor(g.id).map((a) => <AlertBadge key={a.id} kind={a.kind} />)}
                 </div>
               </button>
             </li>
@@ -95,7 +166,7 @@ export default function Officer() {
         </ul>
       </div>
       {selected ? (
-        <Detail id={selected} departments={departments} onChanged={refresh} key={selected} />
+        <Detail id={selected} departments={departments} onChanged={changed} key={selected} />
       ) : (
         <div className="card placeholder muted">Select a grievance to see the agents' evidence and act on it.</div>
       )}
@@ -110,6 +181,8 @@ function Detail({ id, departments, onChanged }: { id: string; departments: Depar
   const [wos, setWos] = useState<WorkOrder[]>([]);
   const [notes, setNotes] = useState<Notification[]>([]);
   const [audit, setAudit] = useState<AuditLog[]>([]);
+  const [caseAlerts, setCaseAlerts] = useState<Alert[]>([]);
+  const [trace, setTrace] = useState<{ url: string | null; steps: TraceStep[] }>({ url: null, steps: [] });
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -117,11 +190,16 @@ function Detail({ id, departments, onChanged }: { id: string; departments: Depar
   const [note, setNote] = useState("");
 
   const load = useCallback(async () => {
-    const [gr, w, n, a] = await Promise.all([api.grievance(id, true), api.workOrders(id), api.notifications(id), api.audit(id)]);
+    const [gr, w, n, a, al, t] = await Promise.all([
+      api.grievance(id, true), api.workOrders(id), api.notifications(id), api.audit(id),
+      api.alerts({ grievance_id: id, status: "" }), api.trace(id),
+    ]);
     setG(gr);
     setWos(w);
     setNotes(n);
     setAudit(a);
+    setCaseAlerts(al);
+    setTrace({ url: t.trace_url, steps: t.steps });
     setDept((d) => d || gr.department_id);
   }, [id]);
 
@@ -166,11 +244,29 @@ function Detail({ id, departments, onChanged }: { id: string; departments: Depar
             <StatusBadge status={g.status} />
             <PriorityBadge priority={g.priority} score={g.priority_score} />
           </div>
-          <SlaLine sla={g.sla} />
+          <SlaLine sla={g.sla} status={g.status} />
+          <div className="row gap">
+            {!["Resolved", "Closed"].includes(g.status) && <RiskBadge risk={g.breach_risk} />}
+            <SentimentBadge sentiment={g.sentiment} />
+            {g.urgency && <span className="badge">urgency: {g.urgency}</span>}
+          </div>
         </div>
       </div>
 
       <ErrorNote error={error} />
+      {caseAlerts.map((a) => (
+        <div key={a.id} className={`alert-line alert-${a.kind.toLowerCase()}`}>
+          <AlertBadge kind={a.kind} /> {a.message}
+          {a.simulated && <span className="muted small"> · simulated time</span>}
+          {a.status === "OPEN" ? (
+            <button className="btn-ghost small-btn" disabled={busy} onClick={() => act("Acknowledge", () => api.ackAlert(a.id))}>Acknowledge</button>
+          ) : (
+            <span className="muted small">
+              {a.status === "ACKNOWLEDGED" ? ` · acknowledged by ${a.acknowledged_by ?? "officer"}` : " · closed with the case"}
+            </span>
+          )}
+        </div>
+      ))}
       {info && <div className="info">{info}</div>}
 
       {/* ------------------------------------------------ officer actions */}
@@ -315,6 +411,23 @@ function Detail({ id, departments, onChanged }: { id: string; departments: Depar
         <Section title="Status history"><Timeline events={g.events} /></Section>
         <Section title="Messages to citizen"><Notifications items={notes} /></Section>
       </div>
+
+      <Section title="Agent trace" aside={trace.url
+        ? <a href={trace.url} target="_blank" rel="noreferrer">Open Langfuse trace ↗</a>
+        : <span className="muted small">Langfuse off: local trace from the audit log</span>}>
+        <ol className="trace">
+          {trace.steps.map((s, i) => (
+            <li key={i} className={s.outcome === "BLOCKED" ? "trace-blocked" : ""}>
+              <span className="trace-agent">{s.agent ?? s.actor.toLowerCase()}</span>
+              <span className="trace-action">{s.action}</span>
+              {s.confidence != null && <span className="muted small"> · conf {s.confidence.toFixed(2)}</span>}
+              {s.model && <span className="muted small"> · {s.model}</span>}
+              {s.policy_rule && <div className="chip-line"><span className="chip chip-warn">{s.policy_rule}</span></div>}
+              {s.summary && <div className="small">{s.summary}</div>}
+            </li>
+          ))}
+        </ol>
+      </Section>
 
       <Section title={`Audit log (${audit.length})`}>
         <table className="table audit">

@@ -103,7 +103,9 @@ def health(session: Session = Depends(get_session)):
         },
         "embeddings": {"enabled": embeddings.available(), "model": s.embedding_model},
         "langfuse_tracing": observability.enabled(),
-        "webhooks": "n8n" if s.n8n_base_url else "log-only (local)",
+        "webhooks": s.webhook_base_url or "log-only (local)",
+        "email": f"smtp://{s.smtp_host}:{s.smtp_port}" if s.smtp_host else "in-app only",
+        "sla_scan_minutes": s.sla_scan_minutes,
         "llm_providers": [f"{p.name}:{p.model}" for p in llm.configured_providers()],
         "confidence_threshold": s.confidence_threshold,
     }

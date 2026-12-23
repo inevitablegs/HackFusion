@@ -192,7 +192,7 @@ def case_facts(g: Grievance, cat: Category, dept: Department, extra: dict) -> di
     }
 
 
-@observability.observe(name="agent.action")
+@observability.observe(name="agent.action", as_type="agent", record=lambda acts: [a.model_dump() for a in acts])
 def run(llm: LLM | None, session: Session, g: Grievance, extra_facts: dict | None = None) -> list[AgentAction]:
     cat, dept = session.get(Category, g.category_id), session.get(Department, g.department_id)
     box = Toolbox(session, g, g.ai_confidence, model="unknown")

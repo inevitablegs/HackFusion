@@ -8,6 +8,7 @@ past these rules.
 from dataclasses import dataclass, field
 
 from app.models import Category
+from app.services import observability
 
 AUTO_ALLOWED = "AUTO_ALLOWED"
 HUMAN_REVIEW = "HUMAN_REVIEW"
@@ -35,6 +36,8 @@ class GateResult:
         return self.decision == HUMAN_REVIEW
 
 
+@observability.observe(name="agent.policy_gate", as_type="guardrail", record=lambda r: {
+    "decision": r.decision, "rule": r.rule, "reasons": r.reasons})
 def evaluate(
     category: Category, confidence: float | None, threshold: float, flags: list[str] | None = None,
 ) -> GateResult:

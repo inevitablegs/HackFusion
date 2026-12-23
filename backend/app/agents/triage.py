@@ -18,6 +18,7 @@ from sqlmodel import Session, select
 
 from app.db import utcnow
 from app.models import Category, Grievance
+from app.services import observability
 
 LEVELS = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 SEVERITY = {"LOW": 0.25, "MEDIUM": 0.5, "HIGH": 0.75, "CRITICAL": 1.0}
@@ -33,6 +34,7 @@ def raise_level(level: str, steps: int = 1) -> str:
     return LEVELS[min(LEVELS.index(level) + steps, len(LEVELS) - 1)] if level in LEVELS else level
 
 
+@observability.observe(name="agent.priority", record=lambda r: {"score": r[0], "label": r[1], "factors": r[2]})
 def score(session: Session, g: Grievance, cat: Category) -> tuple[float, str, dict]:
     severity = SEVERITY.get(cat.default_priority, 0.5)
     urgency = URGENCY.get(g.urgency or "", severity)

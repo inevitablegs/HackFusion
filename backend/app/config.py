@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -28,8 +28,19 @@ class Settings(BaseSettings):
     # Below this combined confidence, a case always goes to human review.
     confidence_threshold: float = 0.80
 
-    # Empty = work orders are only logged locally (no network call).
-    n8n_base_url: str | None = None
+    # Where work-order webhooks are POSTed: {base}/webhook/{MOCK-WEBHOOK-Dxxx}.
+    # Empty = only logged. http://127.0.0.1:8010/api/mock-departments = the built-in local
+    # receiver. An n8n URL (http://localhost:5678) also works. N8N_BASE_URL is accepted too.
+    webhook_base_url: str | None = Field(default=None, validation_alias=AliasChoices("WEBHOOK_BASE_URL", "N8N_BASE_URL"))
+
+    # E-mail copies of citizen notifications. Empty = in-app only. Mailpit (local test
+    # inbox, docker compose) listens on 127.0.0.1:1025 and shows mail at http://127.0.0.1:8025.
+    smtp_host: str | None = None
+    smtp_port: int = 1025
+    smtp_from: str = "grievance-demo@example.invalid"
+
+    # ⑦ SLA / predictive agent: background scan interval in minutes (0 = off; run it with POST /api/sla/scan).
+    sla_scan_minutes: float = 5.0
 
     # Empty = tracing stays off (no network call).
     langfuse_public_key: str | None = None
@@ -53,7 +64,7 @@ class Settings(BaseSettings):
     action_max_turns: int = 4
 
     @field_validator(
-        "n8n_base_url", "langfuse_public_key", "langfuse_secret_key",
+        "webhook_base_url", "smtp_host", "langfuse_public_key", "langfuse_secret_key",
         "gemini_api_key", "groq_api_key", "ollama_base_url", mode="before",
     )
     @classmethod
