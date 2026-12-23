@@ -13,6 +13,9 @@ os.environ["SLA_SCAN_MINUTES"] = "0"
 os.environ["LANGFUSE_PUBLIC_KEY"] = ""
 os.environ["LANGFUSE_SECRET_KEY"] = ""
 os.environ["CONFIDENCE_THRESHOLD"] = "0.80"
+os.environ["CHAT_RATE_PER_MINUTE"] = "0"
+os.environ["OFFICER_ACCOUNTS"] = "officer:officer-demo,second:second-pass"
+os.environ["SECRET_KEY"] = "test-secret"
 # Keys from the developer's own environment must never reach tests: agents use a fake LLM.
 for _key in ("GEMINI_API_KEY", "GROQ_API_KEY", "OLLAMA_BASE_URL"):
     os.environ[_key] = ""
@@ -56,8 +59,23 @@ def clean_operational_tables(engine):
     yield
 
 
+def officer_token(name: str = "officer") -> str:
+    from app.auth import issue_token
+    return issue_token(name)[0]
+
+
 @pytest.fixture
 def client(engine):
+    """Signed in as an officer (most tests act as an officer or as the agents' credential)."""
+    from app.main import app
+    with TestClient(app) as c:
+        c.headers["Authorization"] = f"Bearer {officer_token()}"
+        yield c
+
+
+@pytest.fixture
+def anon(engine):
+    """Not signed in: the citizen / public view."""
     from app.main import app
     with TestClient(app) as c:
         yield c

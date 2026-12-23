@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from app import llm
+from app import auth, llm
+from app.auth import require_officer
 from app.agents import resolution
 from app.config import get_settings
 from app.db import get_session
@@ -22,7 +23,7 @@ from app.services import embeddings, notifications, observability, work_orders
 router = APIRouter(prefix="/api", tags=["operations"])
 
 
-@router.post("/work-orders", response_model=WorkOrderOut, status_code=201, summary="Create a mock department work order")
+@router.post("/work-orders", response_model=WorkOrderOut, status_code=201, summary="Create a mock department work order", dependencies=[Depends(require_officer)])
 def create_work_order(body: WorkOrderCreate, session: Session = Depends(get_session)):
     g = get_grievance_or_404(session, body.grievance_id)
     wo = work_orders.create(session, g, body, department_id=body.department_id, kind=body.kind,
@@ -32,7 +33,7 @@ def create_work_order(body: WorkOrderCreate, session: Session = Depends(get_sess
     return wo
 
 
-@router.post("/work-orders/{id}/complete", summary="Simulate the department reporting the work done")
+@router.post("/work-orders/{id}/complete", summary="Simulate the department reporting the work done", dependencies=[Depends(require_officer)])
 def complete_work_order(id: str, body: WorkOrderComplete, session: Session = Depends(get_session)):
     wo = session.get(WorkOrder, id)
     if not wo:
@@ -41,7 +42,7 @@ def complete_work_order(id: str, body: WorkOrderComplete, session: Session = Dep
     return {"work_order_id": wo.id, "grievance_id": wo.grievance_id, "outcome": outcome}
 
 
-@router.get("/work-orders", response_model=list[WorkOrderOut])
+@router.get("/work-orders", response_model=list[WorkOrderOut], dependencies=[Depends(require_officer)])
 def list_work_orders(grievance_id: str | None = None, session: Session = Depends(get_session)):
     q = select(WorkOrder).order_by(WorkOrder.created_at.desc())
     if grievance_id:
@@ -49,7 +50,7 @@ def list_work_orders(grievance_id: str | None = None, session: Session = Depends
     return session.exec(q).all()
 
 
-@router.get("/audit-logs", response_model=list[AuditLogOut], summary="View AI_SYSTEM and human actions")
+@router.get("/audit-logs", response_model=list[AuditLogOut], summary="View AI_SYSTEM and human actions", dependencies=[Depends(require_officer)])
 def list_audit_logs(
     grievance_id: str | None = None,
     actor: str | None = None,
@@ -71,7 +72,7 @@ def list_audit_logs(
     return session.exec(q.order_by(AuditLog.id.desc()).offset(offset).limit(limit)).all()
 
 
-@router.post("/notifications", response_model=NotificationOut, status_code=201, summary="Notify a citizen (stored in-app)")
+@router.post("/notifications", response_model=NotificationOut, status_code=201, summary="Notify a citizen (stored in-app)", dependencies=[Depends(require_officer)])
 def create_notification(body: NotificationIn, session: Session = Depends(get_session)):
     g = get_grievance_or_404(session, body.grievance_id)
     n = notifications.send(session, g, body.message, body, language=body.language)
@@ -108,4 +109,6 @@ def health(session: Session = Depends(get_session)):
         "sla_scan_minutes": s.sla_scan_minutes,
         "llm_providers": [f"{p.name}:{p.model}" for p in llm.configured_providers()],
         "confidence_threshold": s.confidence_threshold,
+        "officer_sign_in": "demo account (set OFFICER_ACCOUNTS)" if auth.using_demo_accounts() else "configured",
+        "chat_rate_per_minute": s.chat_rate_per_minute,
     }

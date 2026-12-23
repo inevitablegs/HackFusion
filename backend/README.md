@@ -1,4 +1,4 @@
-# Backend: Mock API, data foundation and agents (Phases 1–3)
+# Backend: Mock API, data foundation and agents
 
 The mock backend ("CMS") plus the agents that use it as tools. It serves the three provided
 datasets, stores live grievances, enforces the safety rules, and audit-logs every action.
@@ -21,6 +21,8 @@ python -m scripts.seed                      # validate + load the 3 CSVs
 python -m scripts.embed_history             # multilingual-e5-small embeddings (first run downloads about 470 MB)
 uvicorn app.main:app --reload --port 8010   # http://127.0.0.1:8010/docs  (8000 is used by another app here)
 pytest                                      # uses a separate hackfusion_test database
+python -m evals.run_eval                    # 53 unseen scenarios, offline baseline (--live uses the LLM)
+python -m scripts.demo_reset --yes          # clean known state for the demo video (see ../DEMO.md)
 ```
 
 Optional: copy `../.env.example` to `../.env` to change settings. The defaults work as they are.
@@ -30,32 +32,39 @@ in Mailpit at http://127.0.0.1:8025). An optional n8n container is in `docker co
 
 ## API
 
+🔒 = officer sign-in required (`Authorization: Bearer <token>` from `POST /api/auth/login`; in `/docs` use
+**Authorize**). Citizens never sign in: chat, confirm, tracking, notifications and confirm/dispute are
+open, and status changes without a token are only accepted with `actor=CITIZEN`.
+
 | Method | Route | | Purpose |
 |---|---|---|---|
 | GET | `/api/categories` | official | Category master + policy flags (`?sensitive=true`) |
 | GET | `/api/departments` | official | Department directory |
 | GET | `/api/grievances/history` | official | `?q=` semantic top-k (RAG) · or filters `category_id, taluka, status` |
-| POST | `/api/grievances` | official | Create; runs the policy gate; sets department, SLA and due date from the category |
-| PATCH | `/api/grievances/{id}/assign` | official | Assign/transfer department; Submitted/Reopened → In Progress |
+| POST | `/api/grievances` 🔒 | official | Create; runs the policy gate; sets department, SLA and due date from the category |
+| PATCH | `/api/grievances/{id}/assign` 🔒 | official | Assign/transfer department; Submitted/Reopened → In Progress |
 | PATCH | `/api/grievances/{id}/status` | official | Status change with an audit record; **403 guard** |
-| POST | `/api/work-orders` | official | Mock work order → `MOCK-WEBHOOK-Dxxx` (logged only by default) |
-| GET | `/api/audit-logs` | official | AI_SYSTEM and human actions (`?grievance_id=&outcome=BLOCKED`) |
-| GET | `/api/grievances`, `/api/grievances/{id}` | added | Officer queue · citizen tracking |
-| GET | `/api/health` | added | Counts, embedding/tracing/webhook mode, configured LLM providers |
+| POST | `/api/work-orders` 🔒 | official | Mock work order → `MOCK-WEBHOOK-Dxxx` (logged only by default) |
+| GET | `/api/audit-logs` 🔒 | official | AI_SYSTEM and human actions (`?grievance_id=&outcome=BLOCKED`) |
+| GET | `/api/grievances` 🔒, `/api/grievances/{id}` | added | Officer queue · citizen tracking (masked unless signed in) |
+| GET | `/api/health` | added | Counts, embedding/tracing/webhook mode, configured LLM providers, sign-in mode |
 | POST | `/api/chat` | added | Citizen message → Intake agent reply + current draft |
 | GET | `/api/chat/{id}` | added | Conversation so far |
 | POST | `/api/chat/{id}/confirm` | added | Citizen confirms the draft card → full agent pipeline |
-| POST | `/api/grievances/{id}/link-incident` | added | Officer confirms a suggested duplicate (agents only suggest) |
-| POST | `/api/work-orders/{id}/complete` | added | Simulated department callback: routine case → Resolved by SYSTEM |
-| POST/GET | `/api/notifications` | added | Citizen messages: in-app, email (if SMTP is set), WhatsApp simulated |
-| GET | `/api/grievances/{id}/trace` | added | Agent hand-offs from the audit log + Langfuse trace link |
-| POST | `/api/sla/scan` | added | Run the predictive SLA agent now (`?hours_ahead=48` = demo simulation) |
-| GET | `/api/alerts` | added | Proactive alerts (`status, kind, department_id, grievance_id`) |
-| PATCH | `/api/alerts/{id}/ack` | added | Officer acknowledges an alert |
-| GET | `/api/insights` | added | Department bottlenecks + chronic locations |
-| GET | `/api/incidents` | added | Confirmed incident groups + duplicate suggestions |
-| POST | `/api/incidents/{group}/resolve` | added | Resolve every report in an incident (each citizen notified) |
-| POST/GET | `/api/mock-departments/webhook/{id}`, `/deliveries` | added | Built-in mock department receiver |
+| POST | `/api/grievances/{id}/link-incident` 🔒 | added | Officer confirms a suggested duplicate (agents only suggest) |
+| POST | `/api/work-orders/{id}/complete` 🔒 | added | Simulated department callback: routine case → Resolved by SYSTEM |
+| POST 🔒 / GET | `/api/notifications` | added | Citizen messages: in-app, email (if SMTP is set), WhatsApp simulated; GET is the citizen's message list |
+| GET | `/api/grievances/{id}/trace` 🔒 | added | Agent hand-offs from the audit log + Langfuse trace link |
+| POST | `/api/sla/scan` 🔒 | added | Run the predictive SLA agent now (`?hours_ahead=48` = demo simulation) |
+| GET | `/api/alerts` 🔒 | added | Proactive alerts (`status, kind, department_id, grievance_id`) |
+| PATCH | `/api/alerts/{id}/ack` 🔒 | added | Officer acknowledges an alert |
+| GET | `/api/insights` 🔒 | added | Department bottlenecks + chronic locations |
+| GET | `/api/incidents` 🔒 | added | Confirmed incident groups + duplicate suggestions |
+| POST | `/api/incidents/{group}/resolve` 🔒 | added | Resolve every report in an incident (each citizen notified) |
+| POST/GET | `/api/mock-departments/webhook/{id}`, `/deliveries` 🔒 | added | Built-in mock department receiver |
+| GET | `/api/hotspots` 🔒 | added | Grievances per taluka for the map (`source=live\|history`); sensitive categories left out by default |
+| POST | `/api/auth/login` | added | Officer sign-in → bearer token (failed attempts rate limited) |
+| GET | `/api/auth/me` 🔒 | added | Who is signed in |
 
 ### Rules the API enforces
 
@@ -63,7 +72,9 @@ in Mailpit at http://127.0.0.1:8025). An optional n8n container is in `docker co
 - **Policy gate** on create (`app/policy.py`): `HUMAN_REVIEW` if the category is sensitive, identity-hiding or not auto-resolvable, or if confidence is below 0.80. The flags are read from the Category Master and nothing is hard-coded.
 - **Safety guard** (`app/lifecycle.py`): `AI_SYSTEM` moving a human-only or low-confidence case to `Resolved`/`Closed` gets a **403**, and the attempt is logged with `outcome=BLOCKED`.
 - **Status flow:** `Submitted → In Progress → Resolved → Closed`, with `Resolved/Closed → Reopened → In Progress`. Citizens may only confirm (`Resolved → Closed`) or dispute (`→ Reopened`).
-- **Privacy:** citizen details are stored separately. Identity-hiding cases show no citizen data unless `X-Role: officer` (a placeholder until auth exists). Other cases are partly masked. Work-order payloads never include citizen data.
+- **Privacy:** citizen details are stored separately. Identity-hiding cases show no citizen data unless an officer is signed in. Other cases are partly masked. Work-order payloads never include citizen data.
+- **Officer sign-in** (`app/auth.py`): accounts from `OFFICER_ACCOUNTS`, HMAC-signed tokens (stdlib, `SECRET_KEY`), 5 failed sign-ins per address per 5 minutes, then 429. Officer actions are audited under the signed-in account (`officer:<name>`), whatever `actor_ref` the client sent. The default demo account is reported by `/api/health`.
+- **Rate limit:** citizen chat and confirm, `CHAT_RATE_PER_MINUTE` (20) per address.
 
 ## Agents (Phase 2)
 
@@ -124,11 +135,21 @@ phone numbers and emails are scrubbed. The pipeline trace is made **public** and
 on the grievance (`ai_details.trace_url`), so the officer console links straight to it. Without keys,
 the console shows the same hand-offs from the audit log.
 
+## Evaluation and demo (Phase 4)
+
+- `evals/`: 53 hand-written scenarios that are not in the dataset (messy, multilingual, disguised
+  sensitive, prompt injection, off-topic), a runner that scores safety, category, taluka and
+  follow-up questions, and the latest [REPORT.md](evals/REPORT.md). Details in [evals/README.md](evals/README.md).
+- `scripts/demo_reset.py`: clears all live records and seeds the starting state the demo script expects.
+- Misspelt taluka names ("bhokr", "kinvat", "Deglur") are matched to the official ones (close match on
+  words of 5+ letters; checked against every word of the 800 history texts for false matches).
+
 ## Layout
 
 ```
 app/
   main.py            FastAPI app
+  auth.py            officer sign-in (signed tokens), rate limits
   config.py          settings (.env)
   db.py              engine, init_db (pgvector, tables, sequences, HNSW indexes)
   models.py          tables: reference data + grievances, events, work orders, audit logs, SLA alerts, webhook deliveries
@@ -140,9 +161,11 @@ app/
   orchestrator.py    code-controlled agent pipeline (chat turn, confirm)
   agents/            intake · rag (case memory + blend) · safety · duplicate · triage · action · resolution · sla
   routers/           reference · grievances · operations (work orders, notifications, audit logs, health) · chat
-                     · supervision (SLA scan, alerts, insights, incidents, mock department receiver)
+                     · supervision (SLA scan, alerts, insights, hotspots, incidents, mock department receiver) · auth
   services/          embeddings · history search · work orders · notifications (in-app, email, WhatsApp sim)
-                     · observability (Langfuse) · webhooks
-scripts/             seed.py · embed_history.py
-tests/               API + policy tests · agent tests with a fake LLM · Phase 3 (SLA, alerts, incidents, channels)
+                     · observability (Langfuse) · webhooks · geo (approximate taluka positions)
+scripts/             seed.py · embed_history.py · demo_reset.py
+evals/               scenarios.jsonl · run_eval.py · REPORT.md · results/
+tests/               API + policy · agents with a fake LLM · Phase 3 (SLA, alerts, incidents, channels)
+                     · security (sign-in, locked routes, rate limits) · Phase 4 (demo reset, typos, hotspots)
 ```

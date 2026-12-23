@@ -125,9 +125,9 @@ The PS does **not** prescribe a language, framework, database or frontend. Every
 | **Workflow automation** | Built-in FastAPI mock receiver (`/api/mock-departments/webhook/{id}`, as built); **n8n** optional via a compose profile | Works with nothing extra running; n8n stays available for a visual demo | Zapier |
 | **Notifications** (bonus) | Mailpit (local SMTP inbox, shown in the demo) / Gmail SMTP with an app password; **Telegram bot** (Bot API is free) | Real-looking confirmations at no cost | Twilio WhatsApp sandbox (free trial; skip if it asks for payment) |
 | **Frontend** | **React + Vite + TypeScript**, Tailwind + shadcn/ui, TanStack Query | Fast UI for both apps | Next.js |
-| **Maps** (bonus) | Leaflet + OpenStreetMap, taluka-level heat circles | GIS hotspot bonus; taluka level avoids exact locations | — |
+| **Maps** (bonus) | Plain SVG circles on approximate taluka positions (as built: no tiles, no map library) | GIS hotspot bonus fully offline; taluka level avoids exact locations | Leaflet + OpenStreetMap tiles |
 | **Charts** | Recharts | SLA / category dashboards | — |
-| **Auth** | JWT, two roles: `citizen` (mock phone OTP), `officer` / `supervisor` | Officer view must be protected; identity-hiding means role-based masking | — |
+| **Auth** | Officer sign-in with HMAC-signed bearer tokens (as built, stdlib only); citizens do not sign in and can only confirm or dispute | Officer view must be protected; identity-hiding means role-based masking | JWT library, phone OTP for citizens |
 | **Deploy** | **Run locally** with Docker Compose (api, db, n8n, mailpit) + Vite dev server | Submission needs only repo + trace link + video, so no hosting is needed | Cloudflare Tunnel (free) to give a temporary public URL from the laptop |
 
 ---
@@ -146,7 +146,7 @@ The PS does **not** prescribe a language, framework, database or frontend. Every
 | Webhooks / automation | n8n self-hosted in Docker | ₹0 |
 | Email | Mailpit (local) / Gmail SMTP | ₹0 |
 | Chat notifications | Telegram bot | ₹0 |
-| Maps | Leaflet + OpenStreetMap tiles | ₹0 |
+| Maps | SVG on approximate taluka positions (no tile service) | ₹0 |
 | Hosting | None: runs on the laptop (Cloudflare Tunnel if a live URL is needed) | ₹0 |
 | Code hosting | GitHub (public repo) | ₹0 |
 | Demo video | OBS Studio / Windows Game Bar → YouTube (unlisted) or Google Drive | ₹0 |
@@ -300,6 +300,12 @@ sequenceDiagram
 - **No auto-reject:** there is no reject tool at all. "Not actionable" goes to a human.
 - **Low confidence → human:** a single threshold set in config (0.80), shown in the UI.
 - **Labelling:** every AI output is shown with a "🤖 AI suggestion · confidence 0.87" badge, never as fact.
+- **Access (as built):** the officer console and every officer/agent write route need a signed-in officer;
+  actions are audited under that account; failed sign-ins and citizen chat are rate limited. The hotspot
+  map leaves sensitive categories out by default, since small counts in a small taluka can point to a person.
+- **Evaluation (as built):** 53 hand-written unseen scenarios (`backend/evals`), scored on safety (every
+  sensitive, disguised-sensitive and injection case must reach an officer), category, taluka and
+  follow-up questions; the run fails on any safety miss.
 
 ---
 

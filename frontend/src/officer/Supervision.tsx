@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, fmtTime, pct, type Alert, type IncidentMember, type Incidents, type Insights } from "../api";
 import { AlertBadge, ErrorNote, PriorityBadge, StatusBadge } from "../components";
+import { HotspotMap } from "./HotspotMap";
 
 type OpenCase = (gid: string) => void;
 
@@ -199,9 +200,15 @@ export function IncidentsView({ onOpen }: { onOpen: OpenCase }) {
 export function InsightsView() {
   const [data, setData] = useState<Insights | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [cats, setCats] = useState<{ id: string; label: string }[]>([]);
   useEffect(() => { api.insights().then(setData, (e) => setError(errText(e, "Could not load insights."))); }, []);
+  useEffect(() => {
+    api.categories().then((cs) => setCats(cs.map((c) => ({ id: c.category_id, label: c.subcategory + (c.sensitive ? " (sensitive)" : "") }))), () => undefined);
+  }, []);
 
   return (
+    <>
+    <HotspotMap categories={cats} />
     <div className="grid-2 insights">
       <div className="card">
         <div className="card-head"><h2>Department bottlenecks</h2></div>
@@ -252,5 +259,6 @@ export function InsightsView() {
         </table>
       </div>
     </div>
+    </>
   );
 }

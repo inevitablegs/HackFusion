@@ -5,25 +5,29 @@ POST  /api/sla/scan                       run the predictive agent now (?hours_a
 GET   /api/alerts                         SLA / recurrence alerts
 PATCH /api/alerts/{id}/ack                officer acknowledges an alert
 GET   /api/insights                       department bottlenecks + chronic locations
+GET   /api/hotspots                       grievance counts per taluka (map; no precise locations)
 GET   /api/incidents                      confirmed incident groups + suggested duplicates
 POST  /api/incidents/{group_id}/resolve   officer resolves every open grievance of an incident
 POST  /api/mock-departments/webhook/{id}  receiver standing in for a department system / n8n
 GET   /api/mock-departments/deliveries    what the receiver got
 """
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, select
 
 from app import audit
+from app.auth import require_officer, signed_in
 from app.agents import sla
 from app.db import get_session, utcnow
-from app.models import Category, Department, Grievance, SlaAlert, WebhookDelivery
+from app.models import Category, Department, Grievance, HistoryCase, SlaAlert, WebhookDelivery
 from app.schemas import AlertOut, AssignIn, OfficerAction, StatusIn, WebhookDeliveryOut
 
 router = APIRouter(prefix="/api", tags=["supervision"])
 
 
-@router.post("/sla/scan", summary="Run the SLA / predictive agent now")
+@router.post("/sla/scan", summary="Run the SLA / predictive agent now", dependencies=[Depends(require_officer)])
 def run_scan(
     hours_ahead: float = Query(0, ge=0, le=24 * 30, description="Demo only: evaluate as if this many hours had passed"),
     session: Session = Depends(get_session),
@@ -31,7 +35,7 @@ def run_scan(
     return sla.scan(session, hours_ahead=hours_ahead)
 
 
-@router.get("/alerts", response_model=list[AlertOut], summary="Proactive SLA and recurrence alerts")
+@router.get("/alerts", response_model=list[AlertOut], summary="Proactive SLA and recurrence alerts", dependencies=[Depends(require_officer)])
 def list_alerts(
     status: str | None = Query("OPEN", description="OPEN | ACKNOWLEDGED | empty for all"),
     kind: str | None = None,
@@ -51,14 +55,15 @@ def list_alerts(
     return session.exec(q.order_by(SlaAlert.created_at.desc()).limit(500)).all()
 
 
-@router.patch("/alerts/{id}/ack", response_model=AlertOut, summary="Officer acknowledges an alert")
+@router.patch("/alerts/{id}/ack", response_model=AlertOut, summary="Officer acknowledges an alert", dependencies=[Depends(require_officer)])
 def ack_alert(id: int, body: OfficerAction, session: Session = Depends(get_session)):
     a = session.get(SlaAlert, id)
     if not a:
         raise HTTPException(404, f"Alert {id} not found")
     if a.status != "OPEN":
         raise HTTPException(409, f"Alert {id} is already {a.status}")
-    a.status, a.acknowledged_at, a.acknowledged_by = "ACKNOWLEDGED", utcnow(), body.actor_ref or body.actor
+    a.status, a.acknowledged_at = "ACKNOWLEDGED", utcnow()
+    a.acknowledged_by = f"officer:{signed_in.get()}" if signed_in.get() else (body.actor_ref or body.actor)
     session.add(a)
     audit.record(session, body, f"ack_alert:{a.kind}", a.grievance_id, reasoning=body.note or f"Acknowledged alert {id}")
     session.commit()
@@ -66,9 +71,51 @@ def ack_alert(id: int, body: OfficerAction, session: Session = Depends(get_sessi
     return a
 
 
-@router.get("/insights", summary="Bottlenecks by department and chronic problem locations")
+@router.get("/insights", summary="Bottlenecks by department and chronic problem locations", dependencies=[Depends(require_officer)])
 def insights(session: Session = Depends(get_session)):
     return sla.bottlenecks(session)
+
+
+@router.get("/hotspots", summary="Grievance counts per taluka for the hotspot map (no precise locations)",
+            dependencies=[Depends(require_officer)])
+def hotspots(
+    source: Literal["live", "history"] = "live",
+    category_id: str | None = None,
+    include_sensitive: bool = Query(False, description="Sensitive categories are left out by default: small "
+                                                       "counts in a small taluka can point to a person"),
+    session: Session = Depends(get_session),
+):
+    from collections import Counter, defaultdict
+
+    from app.services.geo import TALUKA_POSITIONS
+
+    cats = {c.category_id: c for c in session.exec(select(Category)).all()}
+    hidden = {k for k, c in cats.items() if c.sensitive or c.identity_hiding} if not include_sensitive else set()
+    if source == "live":
+        rows = [(g.taluka, g.category_id, g.status not in ("Resolved", "Closed"))
+                for g in session.exec(select(Grievance)).all()]
+    else:
+        rows = [(h.broad_location_taluka, h.category_id, h.status not in ("Resolved", "Closed"))
+                for h in session.exec(select(HistoryCase)).all()]
+    per: dict[str, Counter] = defaultdict(Counter)
+    open_: Counter = Counter()
+    for taluka, cat, is_open in rows:
+        if not taluka or cat in hidden or (category_id and cat != category_id):
+            continue
+        per[taluka][cat] += 1
+        open_[taluka] += is_open
+    talukas = []
+    for name, (lat, lon) in TALUKA_POSITIONS.items():
+        c = per.get(name, Counter())
+        talukas.append({
+            "taluka": name, "lat": lat, "lon": lon, "count": sum(c.values()), "open": open_[name],
+            "top": [{"category_id": k, "subcategory": cats[k].subcategory, "n": n} for k, n in c.most_common(3)],
+        })
+    return {
+        "source": source, "category_id": category_id, "total": sum(t["count"] for t in talukas),
+        "sensitive_excluded": bool(hidden), "talukas": talukas,
+        "note": "Taluka level only, approximate positions. Synthetic demo data.",
+    }
 
 
 # ---------------------------------------------------------------- incidents (④ duplicate groups)
@@ -80,7 +127,7 @@ def _member(g: Grievance, cat: Category) -> dict:
             "sensitive": g.sensitive}
 
 
-@router.get("/incidents", summary="Incident groups (officer-confirmed) and suggested duplicates")
+@router.get("/incidents", summary="Incident groups (officer-confirmed) and suggested duplicates", dependencies=[Depends(require_officer)])
 def list_incidents(session: Session = Depends(get_session)):
     cats = {c.category_id: c for c in session.exec(select(Category)).all()}
     grouped: dict[str, list[dict]] = {}
@@ -103,7 +150,7 @@ def list_incidents(session: Session = Depends(get_session)):
     return {"groups": groups, "suggestions": suggestions}
 
 
-@router.post("/incidents/{group_id}/resolve", summary="Resolve every open grievance of an incident (officer)")
+@router.post("/incidents/{group_id}/resolve", summary="Resolve every open grievance of an incident (officer)", dependencies=[Depends(require_officer)])
 def resolve_incident(group_id: str, body: OfficerAction, session: Session = Depends(get_session)):
     """Each grievance keeps its own ID: each gets its own status change, audit row and citizen message."""
     from app.routers.grievances import assign_grievance, change_status
@@ -141,7 +188,7 @@ def receive_webhook(webhook_id: str, payload: dict, session: Session = Depends(g
     return {"received": True, "delivery_id": d.id, "department_ticket": f"{webhook_id}-T{d.id:05d}"}
 
 
-@router.get("/mock-departments/deliveries", response_model=list[WebhookDeliveryOut], tags=["mock departments"])
+@router.get("/mock-departments/deliveries", response_model=list[WebhookDeliveryOut], tags=["mock departments"], dependencies=[Depends(require_officer)])
 def list_deliveries(webhook_id: str | None = None, work_order_id: str | None = None,
                     session: Session = Depends(get_session)):
     q = select(WebhookDelivery)

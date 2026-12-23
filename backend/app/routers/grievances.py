@@ -8,13 +8,13 @@ Added:                 GET /api/grievances · GET /api/grievances/{id}
 
 import logging
 from datetime import timedelta
-from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app import audit, lifecycle, policy
+from app.auth import Role, current_role, require_officer
 from app.config import get_settings
 from app.db import get_session, next_id, utcnow
 from app.models import AuditLog, Category, Citizen, Department, Grievance, GrievanceEvent, HistoryCase
@@ -27,7 +27,6 @@ from app.services import embeddings, history, notifications
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["grievances"])
 
-Role = Literal["public", "officer"]
 
 
 # ---------------------------------------------------------------- helpers
@@ -161,7 +160,7 @@ def search_history(
 # ---------------------------------------------------------------- grievances
 
 
-@router.get("/grievances", response_model=GrievanceList, summary="List grievances (officer queue)")
+@router.get("/grievances", response_model=GrievanceList, summary="List grievances (officer queue)", dependencies=[Depends(require_officer)])
 def list_grievances(
     status: str | None = None,
     department_id: str | None = None,
@@ -169,7 +168,7 @@ def list_grievances(
     sensitive: bool | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    x_role: Role = Header("public"),
+    x_role: Role = Depends(current_role),
     session: Session = Depends(get_session),
 ):
     filters = []
@@ -188,10 +187,11 @@ def list_grievances(
     return GrievanceList(total=total, items=[to_out(session, g, x_role) for g in rows])
 
 
-@router.post("/grievances", response_model=GrievanceOut, status_code=201, summary="Create a new grievance")
+@router.post("/grievances", response_model=GrievanceOut, status_code=201, summary="Create a new grievance (officer or agent credential)",
+             dependencies=[Depends(require_officer)])
 def create_grievance(
     body: GrievanceCreate,
-    x_role: Role = Header("public"),
+    x_role: Role = Depends(current_role),
     session: Session = Depends(get_session),
 ):
     cat = session.get(Category, body.category_id)
@@ -249,13 +249,13 @@ def create_grievance(
 
 
 @router.get("/grievances/{id}", response_model=GrievanceOut, summary="Track a grievance")
-def get_grievance(id: str, x_role: Role = Header("public"), session: Session = Depends(get_session)):
+def get_grievance(id: str, x_role: Role = Depends(current_role), session: Session = Depends(get_session)):
     return to_out(session, get_grievance_or_404(session, id), x_role, with_events=True)
 
 
-@router.patch("/grievances/{id}/assign", response_model=GrievanceOut, summary="Update department / assignee")
+@router.patch("/grievances/{id}/assign", response_model=GrievanceOut, summary="Update department / assignee", dependencies=[Depends(require_officer)])
 def assign_grievance(
-    id: str, body: AssignIn, x_role: Role = Header("public"), session: Session = Depends(get_session),
+    id: str, body: AssignIn, x_role: Role = Depends(current_role), session: Session = Depends(get_session),
 ):
     g = get_grievance_or_404(session, id)
     if g.status in ("Resolved", "Closed"):
@@ -295,8 +295,11 @@ def assign_grievance(
                409: {"description": "Invalid status transition"}},
 )
 def change_status(
-    id: str, body: StatusIn, x_role: Role = Header("public"), session: Session = Depends(get_session),
+    id: str, body: StatusIn, x_role: Role = Depends(current_role), session: Session = Depends(get_session),
 ):
+    if body.actor != "CITIZEN" and x_role != "officer":
+        # Citizens may confirm or dispute without signing in; every other actor needs a credential.
+        raise HTTPException(401, "Officer sign-in required for this actor.", headers={"WWW-Authenticate": "Bearer"})
     g = get_grievance_or_404(session, id)
     cat = session.get(Category, g.category_id)
     verdict = lifecycle.check_status_change(
@@ -333,7 +336,7 @@ def change_status(
     return to_out(session, g, x_role, with_events=True)
 
 
-@router.get("/grievances/{id}/trace", response_model=TraceOut, summary="Agent hand-offs for one grievance")
+@router.get("/grievances/{id}/trace", response_model=TraceOut, summary="Agent hand-offs for one grievance", dependencies=[Depends(require_officer)])
 def grievance_trace(id: str, session: Session = Depends(get_session)):
     """Local chain of decisions: intake turns, policy gate, retrieval, priority, actions, alerts.
 
@@ -349,8 +352,8 @@ def grievance_trace(id: str, session: Session = Depends(get_session)):
 
 
 @router.post("/grievances/{id}/link-incident", response_model=GrievanceOut,
-             summary="Confirm that two grievances are the same incident (officer)")
-def link_incident(id: str, body: LinkIncidentIn, x_role: Role = Header("public"), session: Session = Depends(get_session)):
+             summary="Confirm that two grievances are the same incident (officer)", dependencies=[Depends(require_officer)])
+def link_incident(id: str, body: LinkIncidentIn, x_role: Role = Depends(current_role), session: Session = Depends(get_session)):
     if body.actor != "HUMAN_OFFICER":
         raise HTTPException(403, "Only an officer can confirm an incident link; agents only suggest it.")
     g, other = get_grievance_or_404(session, id), get_grievance_or_404(session, body.other_id)

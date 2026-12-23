@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { fmtTime, pct, type EventOut, type Notification } from "./api";
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, label }: { status: string; label?: string }) {
   const cls = status.toLowerCase().replace(/\s+/g, "-");
-  return <span className={`badge status-${cls}`}>{status}</span>;
+  return <span className={`badge status-${cls}`}>{label ?? status}</span>;
 }
 
 export function PriorityBadge({ priority, score }: { priority: string; score?: number | null }) {

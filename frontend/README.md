@@ -12,7 +12,10 @@ npm run build        # type-check + production build into dist/
 
 ## Views
 
-- **Citizen** (`#/`): chat with the Intake agent in Marathi, Hindi or English. When the draft is
+- **Citizen** (`#/`): chat with the Intake agent in Marathi, Hindi or English. The page itself is in
+  Marathi, Hindi or English too (switcher at the top, remembered in the browser; `/?lang=mr#/` for a
+  link). 🔊 next to a reply reads it aloud with the browser's speech voices (a Hindi voice reads
+  Marathi when the device has no Marathi voice). When the draft is
   complete, a confirmation card shows the category, department and expected time; the citizen can
   correct the taluka/locality and optionally add a name, phone and email. After submitting, the page shows
   the grievance ID, the reply in the citizen's language, and what the agents did. *Track*
@@ -31,8 +34,10 @@ npm run build        # type-check + production build into dist/
   *Run now* runs the scan; *Simulate +48 h* is a demo that evaluates as if two days had passed.
 - **Incidents** (`#/officer/incidents`): confirmed groups of reports about the same problem with
   *Resolve all*, and the Duplicate agent's suggestions with *Confirm same incident*.
-- **Insights** (`#/officer/insights`): per-department open, overdue and at-risk counts against the
-  department's past breach rate and median time, and chronic locations.
+- **Insights** (`#/officer/insights`): a hotspot map (grievances per taluka, past or live, by category;
+  plain SVG on approximate taluka positions, no map service; sensitive categories left out unless
+  ticked; *Show as table* gives the numbers), per-department open, overdue and at-risk counts against
+  the department's past breach rate and median time, and chronic locations.
 
 **Voice input:** the mic button in the citizen chat uses the browser's Web Speech API (Marathi,
 Hindi or English). The browser does the recognition, not this app. Chrome and Edge send the audio to
@@ -40,4 +45,10 @@ their own online speech service, with no download. Firefox runs it on the device
 download of about 785 MB, which Firefox itself offers; its language coverage may be narrower, so check
 Marathi there first. The text can be edited before sending, and our server only ever receives text.
 
-The officer view sends `X-Role: officer`. That is a placeholder until authentication is added.
+**Officer sign-in:** the console asks for an officer account (`OFFICER_ACCOUNTS` on the API; demo
+`officer` / `officer-demo`). The token is kept in `sessionStorage`, so it ends with the tab, and it is
+only sent from the officer console, so the citizen pages always show the public, masked view.
+
+**Accessibility:** *A+* in the header switches to larger text; visible focus outlines; labels on every
+control; `lang` set on the page and on replies so screen readers pick the right voice; the hotspot map
+has a table view.

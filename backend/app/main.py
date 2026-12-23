@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.db import engine, init_db
-from app.routers import chat, grievances, operations, reference, supervision
+from app.routers import auth, chat, grievances, operations, reference, supervision
 from app.services import observability
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -85,3 +85,4 @@ app.include_router(grievances.router)
 app.include_router(operations.router)
 app.include_router(chat.router)
 app.include_router(supervision.router)
+app.include_router(auth.router)

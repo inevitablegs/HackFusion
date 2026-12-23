@@ -12,6 +12,7 @@ they always go to a human.
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import re
@@ -38,8 +39,8 @@ TALUKAS: dict[str, list[str]] = {
     "Degloor": ["देगलूर", "देगलुर", "Deglur"],
     "Kandhar": ["कंधार", "कन्धार"],
     "Loha": ["लोहा"],
-    "Naigaon": ["नायगाव", "नायगांव", "Naigaon Bazar"],
-    "Hadgaon": ["हदगाव", "हदगांव"],
+    "Naigaon": ["नायगाव", "नायगांव", "Naigaon Bazar", "Naigav"],
+    "Hadgaon": ["हदगाव", "हदगांव", "Hadgav"],
     "Kinwat": ["किनवट"],
     "Mahur": ["माहूर", "माहुर", "Mahoor"],
     "Dharmabad": ["धर्माबाद"],
@@ -54,17 +55,32 @@ _TALUKA_LOOKUP = {name.lower(): name for name in TALUKAS} | {
 MAX_CITIZEN_TURNS = 8
 
 
+_LATIN_KEYS = [k for k in _TALUKA_LOOKUP if k.isascii()]
+
+
+def _fuzzy_taluka(word: str) -> str | None:
+    """Misspelt Latin-script taluka ("bhokr", "kinvat"): close match on words of 5+ letters only."""
+    w = word.strip().lower()
+    if len(w) < 5 or not w.isascii():
+        return None
+    match = difflib.get_close_matches(w, _LATIN_KEYS, n=1, cutoff=0.82)
+    return _TALUKA_LOOKUP[match[0]] if match else None
+
+
 def canonical_taluka(value: str | None) -> str | None:
     if not value:
         return None
-    return _TALUKA_LOOKUP.get(value.strip().lower())
+    return _TALUKA_LOOKUP.get(value.strip().lower()) or _fuzzy_taluka(value)
 
 
 def find_taluka(text: str) -> str | None:
-    """Taluka named anywhere in free text (fallback path)."""
+    """Taluka named anywhere in free text (fallback path); exact names first, then misspellings."""
     for alias, name in sorted(_TALUKA_LOOKUP.items(), key=lambda kv: -len(kv[0])):
         if re.search(rf"(?<![\w]){re.escape(alias)}", text, re.IGNORECASE):
             return name
+    for word in re.findall(r"[A-Za-z]{5,}", text):
+        if found := _fuzzy_taluka(word):
+            return found
     return None
 
 

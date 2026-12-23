@@ -129,7 +129,7 @@ def test_officer_acknowledges_alert(client, engine):
     client.post("/api/sla/scan")
     (a,) = client.get("/api/alerts").json()
     r = client.patch(f"/api/alerts/{a['id']}/ack", json={**OFFICER, "note": "Field team informed."})
-    assert r.status_code == 200 and r.json()["status"] == "ACKNOWLEDGED" and r.json()["acknowledged_by"] == "OFF-7"
+    assert r.status_code == 200 and r.json()["status"] == "ACKNOWLEDGED" and r.json()["acknowledged_by"] == "officer:officer"  # the signed-in account, not the claimed ref
     assert client.patch(f"/api/alerts/{a['id']}/ack", json=OFFICER).status_code == 409
     assert client.patch(f"/api/alerts/{a['id']}/ack", json={**AI}).status_code == 422
     assert client.get("/api/alerts").json() == []

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  api, ApiError, fmtTime, pct, type Alert, type AuditLog, type Department, type Grievance, type Notification,
+  api, ApiError, fmtTime, pct, session, type Alert, type AuditLog, type Department, type Grievance, type Notification,
   type TraceStep, type WorkOrder,
 } from "../api";
 import {
@@ -23,7 +23,59 @@ const TABS: Tab[] = ["queue", "alerts", "incidents", "insights"];
 const hashPart = () => location.hash.split("/")[2] || "";
 const tabFromHash = (): Tab => (TABS.includes(hashPart() as Tab) ? (hashPart() as Tab) : "queue");
 
+/** The officer console needs a signed-in officer; citizens never see this screen's data. */
 export default function Officer() {
+  const [user, setUser] = useState<string | null>(session.user);
+  useEffect(() => {
+    const out = () => setUser(null);
+    window.addEventListener("hf-signed-out", out);
+    return () => window.removeEventListener("hf-signed-out", out);
+  }, []);
+  if (!user || !session.token()) return <SignIn onSignedIn={setUser} />;
+  return <Console user={user} />;
+}
+
+function SignIn({ onSignedIn }: { onSignedIn: (user: string) => void }) {
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [demo, setDemo] = useState(false);
+  useEffect(() => { api.health().then((h) => setDemo((h.officer_sign_in ?? "").startsWith("demo")), () => undefined); }, []);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.login(name.trim(), password);
+      session.set(r.token, r.username);
+      onSignedIn(r.username);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Sign-in failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card signin">
+      <h2>Officer sign-in</h2>
+      <p className="muted small">The officer console shows citizen details and AI reasoning, so it needs an officer account.</p>
+      <form onSubmit={submit}>
+        <label>Name<input value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" required autoFocus /></label>
+        <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
+        <ErrorNote error={error} />
+        <button className="btn" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+      </form>
+      {demo && (
+        <p className="muted small">Demo setup: <code>officer</code> / <code>officer-demo</code>. Set <code>OFFICER_ACCOUNTS</code> before sharing this app.</p>
+      )}
+    </div>
+  );
+}
+
+function Console({ user }: { user: string }) {
   const [tab, setTabState] = useState<Tab>(tabFromHash);
   const setTab = (t: Tab) => {
     setTabState(t);
@@ -64,6 +116,8 @@ export default function Officer() {
           <span className="muted small">Predictive SLA check:</span>
           <button className="btn-ghost" onClick={() => scan(0)} title="Run the SLA / predictive agent now">Run now</button>
           <button className="btn-ghost" onClick={() => scan(48)} title="Demo: evaluate as if 48 hours had passed (alerts are marked simulated)">Simulate +48 h</button>
+          <span className="muted small signed-in">{user}</span>
+          <button className="btn-ghost" onClick={() => session.clear()}>Sign out</button>
         </span>
       </div>
       {scanInfo && <div className="info">{scanInfo}</div>}
@@ -191,7 +245,7 @@ function Detail({ id, departments, onChanged }: { id: string; departments: Depar
 
   const load = useCallback(async () => {
     const [gr, w, n, a, al, t] = await Promise.all([
-      api.grievance(id, true), api.workOrders(id), api.notifications(id), api.audit(id),
+      api.grievance(id), api.workOrders(id), api.notifications(id), api.audit(id),
       api.alerts({ grievance_id: id, status: "" }), api.trace(id),
     ]);
     setG(gr);

@@ -167,6 +167,23 @@ export interface Health {
   email: string;
   sla_scan_minutes: number;
   confidence_threshold: number;
+  officer_sign_in?: string;
+}
+
+export interface Hotspots {
+  source: "live" | "history";
+  total: number;
+  sensitive_excluded: boolean;
+  note: string;
+  talukas: { taluka: string; lat: number; lon: number; count: number; open: number;
+             top: { category_id: string; subcategory: string; n: number }[] }[];
+}
+
+export interface CategoryRef {
+  category_id: string;
+  category: string;
+  subcategory: string;
+  sensitive: boolean;
 }
 
 export interface Alert {
@@ -256,12 +273,32 @@ function detailText(detail: unknown): string {
   return JSON.stringify(detail);
 }
 
-async function call<T>(method: string, path: string, body?: unknown, officer = false): Promise<T> {
+// Officer sign-in: the token lives in sessionStorage (gone when the tab closes) and is only sent
+// from the officer console, so the citizen pages always get the public, masked view.
+const TOKEN_KEY = "hf-officer-token";
+export const session = {
+  token: () => sessionStorage.getItem(TOKEN_KEY),
+  user: () => sessionStorage.getItem(`${TOKEN_KEY}-user`),
+  set: (token: string, user: string) => {
+    sessionStorage.setItem(TOKEN_KEY, token);
+    sessionStorage.setItem(`${TOKEN_KEY}-user`, user);
+  },
+  clear: () => {
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(`${TOKEN_KEY}-user`);
+    window.dispatchEvent(new Event("hf-signed-out"));
+  },
+};
+const inOfficerConsole = () => location.hash.startsWith("#/officer");
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (officer) headers["X-Role"] = "officer";
+  const token = session.token();
+  if (token && inOfficerConsole()) headers["Authorization"] = `Bearer ${token}`;
   const r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && inOfficerConsole()) session.clear();
   if (!r.ok) throw new ApiError(r.status, detailText((data as { detail?: unknown }).detail ?? r.statusText));
   return data as T;
 }
@@ -277,10 +314,12 @@ export const api = {
   confirm: (id: string, body: { citizen?: Record<string, string>; taluka?: string; locality?: string }) =>
     call<ConfirmOut>("POST", `/api/chat/${id}/confirm`, body),
 
-  grievance: (id: string, officer = false) => call<Grievance>("GET", `/api/grievances/${id}`, undefined, officer),
+  login: (username: string, password: string) =>
+    call<{ token: string; username: string; expires_at: number }>("POST", "/api/auth/login", { username, password }),
+  grievance: (id: string) => call<Grievance>("GET", `/api/grievances/${id}`),
   queue: (params: Record<string, string>) =>
     call<{ total: number; items: Grievance[] }>(
-      "GET", `/api/grievances?${new URLSearchParams({ limit: "200", ...params })}`, undefined, true),
+      "GET", `/api/grievances?${new URLSearchParams({ limit: "200", ...params })}`),
   notifications: (id: string) => call<Notification[]>("GET", `/api/notifications?grievance_id=${id}`),
   workOrders: (id: string) => call<WorkOrder[]>("GET", `/api/work-orders?grievance_id=${id}`),
   audit: (id: string) => call<AuditLog[]>("GET", `/api/audit-logs?grievance_id=${id}`),
@@ -288,9 +327,9 @@ export const api = {
   citizenStatus: (id: string, status: Status, note?: string) =>
     call<Grievance>("PATCH", `/api/grievances/${id}/status`, { ...CITIZEN, status, note }),
   officerStatus: (id: string, status: Status, note?: string) =>
-    call<Grievance>("PATCH", `/api/grievances/${id}/status`, { ...OFFICER, status, note }, true),
+    call<Grievance>("PATCH", `/api/grievances/${id}/status`, { ...OFFICER, status, note }),
   officerAssign: (id: string, department_id: string, reasoning?: string) =>
-    call<Grievance>("PATCH", `/api/grievances/${id}/assign`, { ...OFFICER, department_id, reasoning }, true),
+    call<Grievance>("PATCH", `/api/grievances/${id}/assign`, { ...OFFICER, department_id, reasoning }),
   officerWorkOrder: (grievance_id: string, kind: "WORK_ORDER" | "ESCALATION", instructions?: string) =>
     call<WorkOrder>("POST", "/api/work-orders", { ...OFFICER, grievance_id, kind, instructions }),
   completeWorkOrder: (id: string, note: string) =>
@@ -300,11 +339,16 @@ export const api = {
   ackAlert: (id: number, note?: string) => call<Alert>("PATCH", `/api/alerts/${id}/ack`, { ...OFFICER, note }),
   scan: (hours_ahead = 0) => call<ScanResult>("POST", `/api/sla/scan?hours_ahead=${hours_ahead}`),
   insights: () => call<Insights>("GET", "/api/insights"),
+  categories: () => call<CategoryRef[]>("GET", "/api/categories"),
+  hotspots: (p: { source: string; category_id?: string; include_sensitive?: boolean }) =>
+    call<Hotspots>("GET", `/api/hotspots?${new URLSearchParams({
+      source: p.source, include_sensitive: String(!!p.include_sensitive), ...(p.category_id ? { category_id: p.category_id } : {}),
+    })}`),
   incidents: () => call<Incidents>("GET", "/api/incidents"),
   resolveIncident: (group: string, note: string) =>
     call<{ members: { id: string; result: string }[] }>("POST", `/api/incidents/${group}/resolve`, { ...OFFICER, note }),
   linkIncident: (id: string, other_id: string) =>
-    call<Grievance>("POST", `/api/grievances/${id}/link-incident`, { ...OFFICER, other_id }, true),
+    call<Grievance>("POST", `/api/grievances/${id}/link-incident`, { ...OFFICER, other_id }),
 };
 
 export const TALUKAS = [

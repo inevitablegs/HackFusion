@@ -182,14 +182,16 @@ def test_transfer_is_audited(client):
 # ---------------------------------------------------------------- privacy
 
 
-def test_identity_hiding_masks_citizen_except_for_officers(client):
+def test_identity_hiding_masks_citizen_except_for_officers(client, anon):
     g = create(client, "C017")
-    public = client.get(f"/api/grievances/{g['id']}").json()["citizen"]
+    public = anon.get(f"/api/grievances/{g['id']}").json()["citizen"]
     assert public == {"id": None, "name": None, "phone": None, "email": None, "masked": True}
-    officer = client.get(f"/api/grievances/{g['id']}", headers={"X-Role": "officer"}).json()["citizen"]
+    officer = client.get(f"/api/grievances/{g['id']}").json()["citizen"]
     assert officer["name"] == "Asha Patil" and officer["masked"] is False
+    # The old placeholder header no longer grants anything.
+    assert anon.get(f"/api/grievances/{g['id']}", headers={"X-Role": "officer"}).json()["citizen"]["masked"] is True
 
-    routine = client.get(f"/api/grievances/{create(client)['id']}").json()["citizen"]
+    routine = anon.get(f"/api/grievances/{create(client)['id']}").json()["citizen"]
     assert routine["phone"].endswith("1234") and "98000" not in routine["phone"]
     assert routine["name"] == "A. P."
 

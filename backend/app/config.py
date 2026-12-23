@@ -63,9 +63,18 @@ class Settings(BaseSettings):
     # Max model turns for the Action agent's tool loop.
     action_max_turns: int = 4
 
+    # Officer sign-in. "name:password,name2:password2". The default is a demo account that
+    # /api/health reports as such: set your own before showing this to anyone.
+    officer_accounts: str = "officer:officer-demo"
+    # Signs officer tokens. Empty = a random key per API process (sign-ins end on restart).
+    secret_key: str | None = None
+    token_hours: float = 12.0
+    # Citizen chat: messages per minute per client address (0 = no limit).
+    chat_rate_per_minute: int = 20
+
     @field_validator(
         "webhook_base_url", "smtp_host", "langfuse_public_key", "langfuse_secret_key",
-        "gemini_api_key", "groq_api_key", "ollama_base_url", mode="before",
+        "gemini_api_key", "groq_api_key", "ollama_base_url", "secret_key", mode="before",
     )
     @classmethod
     def _blank_is_none(cls, v):

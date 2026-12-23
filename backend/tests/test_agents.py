@@ -12,7 +12,7 @@ from tests.fakes import ROUTINE_ACTIONS, FakeLLM, intake_reply, tool_turn
 OFFICER = {"actor": "HUMAN_OFFICER", "actor_ref": "OFF-7"}
 CITIZEN = {"actor": "CITIZEN"}
 SYSTEM = {"actor": "SYSTEM"}
-OFFICER_VIEW = {"X-Role": "officer"}
+OFFICER_VIEW: dict = {}  # the client fixture is signed in as an officer
 
 
 @pytest.fixture
@@ -127,7 +127,7 @@ def test_all_providers_failing_raises(monkeypatch):
 # ---------------------------------------------------------------- confirm -> pipeline
 
 
-def test_routine_case_runs_action_agent(client, use_llm, engine):
+def test_routine_case_runs_action_agent(client, anon, use_llm, engine):
     out, fake = file_via_chat(client, use_llm, action=list(ROUTINE_ACTIONS))
     g = out["grievance"]
     assert g["policy_decision"] == "AUTO_ALLOWED" and g["status"] == "In Progress"
@@ -151,7 +151,7 @@ def test_routine_case_runs_action_agent(client, use_llm, engine):
 
     officer = client.get(f"/api/grievances/{g['id']}", headers=OFFICER_VIEW).json()
     assert officer["ai_summary"] and officer["ai_details"]["confidence"]["final"] == g["ai_confidence"]
-    assert client.get(f"/api/grievances/{g['id']}").json()["ai_details"] is None  # public view
+    assert anon.get(f"/api/grievances/{g['id']}").json()["ai_details"] is None  # public view
 
 
 def test_action_agent_failure_falls_back_to_rules(client, use_llm):

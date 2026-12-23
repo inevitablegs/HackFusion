@@ -22,6 +22,15 @@ export default function App() {
     api.health().then(setHealth, () => setApiDown(true));
   }, []);
 
+  // Larger text for readers who need it; remembered in this browser.
+  const [large, setLarge] = useState(() => localStorage.getItem("hf.largeText") === "1");
+  useEffect(() => {
+    document.documentElement.classList.toggle("large-text", large);
+    localStorage.setItem("hf.largeText", large ? "1" : "0");
+  }, [large]);
+  // The officer console is in English; the citizen page sets its own language.
+  useEffect(() => { if (view === "officer") document.documentElement.lang = "en"; }, [view]);
+
   return (
     <div className="app">
       <header className="topbar">
@@ -37,6 +46,8 @@ export default function App() {
           <a href="#/officer" className={view === "officer" ? "active" : ""}>Officer</a>
         </nav>
         <div className="status-pills">
+          <button className={`pill text-size ${large ? "active" : ""}`} onClick={() => setLarge((v) => !v)}
+                  aria-pressed={large} title="Larger text">A<span aria-hidden>+</span><span className="sr-only"> larger text</span></button>
           {apiDown && <span className="pill pill-bad">API offline: start uvicorn on :8010</span>}
           {health && (
             <>
