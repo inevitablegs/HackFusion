@@ -142,7 +142,7 @@ function ChatPanel({ onFiled }: { onFiled: (id: string) => void }) {
               </select>
               <button type="button" className={`mic ${listening ? "mic-on" : ""}`} onClick={toggleVoice}
                       aria-pressed={listening} disabled={busy}
-                      title="Speak your complaint. The browser's speech service turns it into text; you can edit it before sending.">
+                      title="Speak your complaint. Your browser turns it into text (Chrome/Edge use their online speech service; Firefox works on this device after a one-time download). You can edit the text before sending.">
                 {listening ? "■ Stop" : "🎤 Speak"}
               </button>
             </div>

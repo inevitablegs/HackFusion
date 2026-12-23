@@ -1,6 +1,18 @@
-// Voice input through the browser's Web Speech API (Chrome and Edge; Marathi, Hindi and English).
-// Note: Chrome and Edge send the audio to their own cloud speech service (free, no key).
+// Voice input through the browser's Web Speech API (Marathi, Hindi and English).
+// The browser does the recognition, not this app:
+// - Chrome and Edge send the audio to their own online speech service (free, no key).
+// - Firefox runs it on the device after a one-time model download it offers itself (~785 MB);
+//   language coverage there may be narrower (check Marathi before relying on it).
 // Nothing is sent to our server except the recognised text.
+
+const ERRORS: Record<string, string> = {
+  "not-allowed": "Microphone permission was denied.",
+  "service-not-allowed": "This browser's speech recognition is not set up or was declined. You can type instead, or try Chrome or Edge.",
+  "language-not-supported": "This browser cannot recognise the chosen language. Try another language, or Chrome or Edge.",
+  "no-speech": "No speech was heard. Try again closer to the microphone.",
+  "audio-capture": "No microphone was found.",
+  network: "The browser's speech service could not be reached. You can type instead.",
+};
 
 type Recognition = {
   lang: string;
@@ -48,7 +60,7 @@ export function listen(lang: string, onText: (text: string, final: boolean) => v
     }
     onText(text.trim(), final);
   };
-  r.onerror = (e) => onEnd(e.error === "not-allowed" ? "Microphone permission was denied." : `Voice error: ${e.error}`);
+  r.onerror = (e) => onEnd(ERRORS[e.error] ?? `Voice error: ${e.error}`);
   r.onend = () => onEnd();
   r.start();
   return () => r.stop();

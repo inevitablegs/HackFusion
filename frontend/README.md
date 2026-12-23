@@ -35,7 +35,9 @@ npm run build        # type-check + production build into dist/
   department's past breach rate and median time, and chronic locations.
 
 **Voice input:** the mic button in the citizen chat uses the browser's Web Speech API (Marathi,
-Hindi or English; Chrome or Edge). The browser sends the audio to its own speech service (the
-button's tooltip says so), and the text can be edited before sending. Nothing else leaves the machine.
+Hindi or English). The browser does the recognition, not this app. Chrome and Edge send the audio to
+their own online speech service, with no download. Firefox runs it on the device after a one-time
+download of about 785 MB, which Firefox itself offers; its language coverage may be narrower, so check
+Marathi there first. The text can be edited before sending, and our server only ever receives text.
 
 The officer view sends `X-Role: officer`. That is a placeholder until authentication is added.
