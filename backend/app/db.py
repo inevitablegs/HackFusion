@@ -29,6 +29,9 @@ def init_db(bind=engine) -> None:
     SQLModel.metadata.create_all(bind)
     dim = get_settings().embedding_dim
     with bind.begin() as conn:
+        # create_all() does not add columns to existing tables: add Phase 2 columns here.
+        for column, sql_type in (("ai_summary", "text"), ("ai_details", "jsonb")):
+            conn.execute(text(f"ALTER TABLE grievances ADD COLUMN IF NOT EXISTS {column} {sql_type}"))
         for seq in SEQUENCES:
             conn.execute(text(f"CREATE SEQUENCE IF NOT EXISTS {seq}"))
         for table in ("history_cases", "grievances"):

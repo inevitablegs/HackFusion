@@ -1,4 +1,4 @@
-"""Test setup: a separate database (hackfusion_test), embeddings off, no network."""
+"""Test setup: a separate database (hackfusion_test), embeddings off, no LLM, no network."""
 
 import os
 
@@ -10,6 +10,9 @@ os.environ["N8N_BASE_URL"] = ""
 os.environ["LANGFUSE_PUBLIC_KEY"] = ""
 os.environ["LANGFUSE_SECRET_KEY"] = ""
 os.environ["CONFIDENCE_THRESHOLD"] = "0.80"
+# Keys from the developer's own environment must never reach tests: agents use a fake LLM.
+for _key in ("GEMINI_API_KEY", "GROQ_API_KEY", "OLLAMA_BASE_URL"):
+    os.environ[_key] = ""
 
 import psycopg  # noqa: E402
 import pytest  # noqa: E402

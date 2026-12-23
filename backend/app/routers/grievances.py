@@ -3,6 +3,7 @@
 Official (guide PDF):  GET /api/grievances/history · POST /api/grievances
                        PATCH /api/grievances/{id}/assign · PATCH /api/grievances/{id}/status
 Added:                 GET /api/grievances · GET /api/grievances/{id}
+                       POST /api/grievances/{id}/link-incident
 """
 
 import logging
@@ -19,9 +20,9 @@ from app.db import get_session, next_id, utcnow
 from app.models import Category, Citizen, Department, Grievance, GrievanceEvent, HistoryCase
 from app.schemas import (
     ActorFields, AssignIn, CitizenOut, EventOut, GrievanceCreate, GrievanceList, GrievanceOut,
-    HistoryCaseOut, HistorySearchOut, SlaOut, StatusIn,
+    HistoryCaseOut, HistorySearchOut, LinkIncidentIn, SlaOut, StatusIn,
 )
-from app.services import embeddings
+from app.services import embeddings, history, notifications
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["grievances"])
@@ -93,6 +94,8 @@ def to_out(session: Session, g: Grievance, role: Role, with_events: bool = False
             breached=end > g.due_at,
         ),
         citizen=citizen_view(citizen, g, role),
+        ai_summary=g.ai_summary,
+        ai_details=g.ai_details if role == "officer" else None,
         events=events,
     )
 
@@ -140,20 +143,11 @@ def search_history(
         filters.append(HistoryCase.sensitive == sensitive)
 
     if q:
-        embedded = session.exec(
-            select(func.count()).select_from(HistoryCase).where(HistoryCase.embedding.is_not(None))
-        ).one()
-        if not embedded:
-            raise HTTPException(503, "History is not embedded yet. Run: python -m scripts.embed_history")
         try:
-            vec = embeddings.embed_one(q, "query")
-        except embeddings.EmbeddingsUnavailable as e:
+            hits = history.semantic_search(session, q, k=k, filters=tuple(filters))
+        except history.RetrievalUnavailable as e:
             raise HTTPException(503, str(e)) from e
-        dist = HistoryCase.embedding.cosine_distance(vec).label("dist")
-        rows = session.exec(
-            select(HistoryCase, dist).where(HistoryCase.embedding.is_not(None), *filters).order_by(dist).limit(k)
-        ).all()
-        items = [_history_out(h, 1 - d) for h, d in rows]
+        items = [_history_out(h, sim) for h, sim in hits]
         return HistorySearchOut(mode="semantic", total=len(items), items=items)
 
     total = session.exec(select(func.count()).select_from(HistoryCase).where(*filters)).one()
@@ -203,7 +197,7 @@ def create_grievance(
     if not cat:
         raise HTTPException(422, f"Unknown category_id {body.category_id}")
     settings = get_settings()
-    gate = policy.evaluate(cat, body.confidence, settings.confidence_threshold)
+    gate = policy.evaluate(cat, body.confidence, settings.confidence_threshold, body.review_flags)
 
     citizen_id = None
     if body.citizen:
@@ -277,9 +271,12 @@ def assign_grievance(
         else f"{dept.department_name} - Duty Officer (Demo)"
     )
     transfer = previous != dept.department_id
-    if g.status in ("Submitted", "Reopened"):
+    started = g.status in ("Submitted", "Reopened")
+    if started:
         _add_event(session, g, g.status, "In Progress", body.actor, f"Assigned to {dept.department_id}")
         g.status = "In Progress"
+        if body.actor != "AI_SYSTEM":  # the Action agent sends its own acknowledgement
+            notifications.status_changed(session, g, dept.department_name, None)
     audit.record(
         session, body, "transfer_department" if transfer else "assign_department", g.id,
         reasoning=body.reasoning or (f"Transferred {previous} -> {dept.department_id}" if transfer
@@ -325,7 +322,29 @@ def change_status(
         g.resolved_at = g.closed_at = g.resolution_actor = None
     _add_event(session, g, frm, body.status, body.actor, body.note)
     audit.record(session, body, f"status_change:{frm}->{body.status}", g.id)
+    notifications.status_changed(session, g, session.get(Department, g.department_id).department_name, body.note)
     session.add(g)
+    session.commit()
+    if body.status == "Reopened" and body.actor == "CITIZEN":
+        from app.agents import resolution  # ⑧ dispute: priority up + escalation work order
+        resolution.citizen_disputed(session, g)
+    session.refresh(g)
+    return to_out(session, g, x_role, with_events=True)
+
+
+@router.post("/grievances/{id}/link-incident", response_model=GrievanceOut,
+             summary="Confirm that two grievances are the same incident (officer)")
+def link_incident(id: str, body: LinkIncidentIn, x_role: Role = Header("public"), session: Session = Depends(get_session)):
+    if body.actor != "HUMAN_OFFICER":
+        raise HTTPException(403, "Only an officer can confirm an incident link; agents only suggest it.")
+    g, other = get_grievance_or_404(session, id), get_grievance_or_404(session, body.other_id)
+    if g.id == other.id:
+        raise HTTPException(422, "A grievance cannot be linked to itself.")
+    group = other.incident_group_id or g.incident_group_id or f"INC-{other.id.removeprefix('GRV-')}"
+    for x in (g, other):
+        x.incident_group_id = group
+        session.add(x)
+    audit.record(session, body, "link_incident", g.id, reasoning=body.reasoning or f"{g.id} + {other.id} -> {group}")
     session.commit()
     session.refresh(g)
     return to_out(session, g, x_role, with_events=True)

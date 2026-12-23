@@ -1,0 +1,338 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  api, ApiError, fmtTime, pct, type AuditLog, type Department, type Grievance, type Notification, type WorkOrder,
+} from "../api";
+import {
+  AiTag, DecisionBadge, ErrorNote, Notifications, PriorityBadge, Section, SlaLine, StatusBadge, Timeline,
+} from "../components";
+
+const PRIO = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
+const byUrgency = (a: Grievance, b: Grievance) =>
+  PRIO.indexOf(a.priority) - PRIO.indexOf(b.priority) ||
+  (b.priority_score ?? 0) - (a.priority_score ?? 0) ||
+  a.sla.hours_remaining - b.sla.hours_remaining;
+
+export default function Officer() {
+  const [items, setItems] = useState<Grievance[]>([]);
+  const [decision, setDecision] = useState("");
+  const [status, setStatus] = useState("open");
+  // Deep link: #/officer/GRV-2026-00001 opens that case.
+  const [selected, setSelectedState] = useState<string | null>(() => location.hash.split("/")[2] || null);
+  const setSelected = (gid: string) => {
+    setSelectedState(gid);
+    history.replaceState(null, "", `#/officer/${gid}`);
+  };
+  const [error, setError] = useState<string | null>(null);
+  const [departments, setDepartments] = useState<Department[]>([]);
+
+  const refresh = useCallback(async () => {
+    try {
+      const params: Record<string, string> = {};
+      if (decision) params.policy_decision = decision;
+      if (status && status !== "open") params.status = status;
+      const res = await api.queue(params);
+      const list = status === "open" ? res.items.filter((g) => g.status !== "Closed") : res.items;
+      setItems(list.sort(byUrgency));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not load the queue.");
+    }
+  }, [decision, status]);
+
+  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { api.departments().then(setDepartments, () => undefined); }, []);
+
+  const review = items.filter((g) => g.policy_decision === "HUMAN_REVIEW" && g.status === "Submitted").length;
+
+  return (
+    <div className="officer">
+      <div className="card queue">
+        <div className="card-head">
+          <h2>Queue</h2>
+          <button className="btn-ghost" onClick={refresh}>Refresh</button>
+        </div>
+        <div className="row gap filters">
+          <label>
+            Decision
+            <select value={decision} onChange={(e) => setDecision(e.target.value)}>
+              <option value="">All</option>
+              <option value="HUMAN_REVIEW">Human review</option>
+              <option value="AUTO_ALLOWED">Automated</option>
+            </select>
+          </label>
+          <label>
+            Status
+            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="open">Open</option>
+              {["Submitted", "In Progress", "Resolved", "Reopened", "Closed"].map((s) => <option key={s}>{s}</option>)}
+            </select>
+          </label>
+          <span className="muted small">{items.length} cases · {review} waiting for review</span>
+        </div>
+        <ErrorNote error={error} />
+        <ul className="queue-list">
+          {items.map((g) => (
+            <li key={g.id}>
+              <button className={`queue-item ${selected === g.id ? "selected" : ""}`} onClick={() => setSelected(g.id)}>
+                <div className="row between">
+                  <strong>{g.id}</strong>
+                  <PriorityBadge priority={g.priority} score={g.priority_score} />
+                </div>
+                <div className="small">{g.subcategory}</div>
+                <div className="row between small">
+                  <span className="muted">{g.taluka ?? "–"} · {g.department_id}</span>
+                  <SlaLine sla={g.sla} />
+                </div>
+                <div className="row gap">
+                  <StatusBadge status={g.status} />
+                  <DecisionBadge decision={g.policy_decision} />
+                  {g.sensitive && <span className="badge sensitive">🔒 sensitive</span>}
+                </div>
+              </button>
+            </li>
+          ))}
+          {!items.length && !error && <li className="muted empty">No grievances. File one from the Citizen tab.</li>}
+        </ul>
+      </div>
+      {selected ? (
+        <Detail id={selected} departments={departments} onChanged={refresh} key={selected} />
+      ) : (
+        <div className="card placeholder muted">Select a grievance to see the agents' evidence and act on it.</div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- detail
+
+function Detail({ id, departments, onChanged }: { id: string; departments: Department[]; onChanged: () => void }) {
+  const [g, setG] = useState<Grievance | null>(null);
+  const [wos, setWos] = useState<WorkOrder[]>([]);
+  const [notes, setNotes] = useState<Notification[]>([]);
+  const [audit, setAudit] = useState<AuditLog[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dept, setDept] = useState("");
+  const [note, setNote] = useState("");
+
+  const load = useCallback(async () => {
+    const [gr, w, n, a] = await Promise.all([api.grievance(id, true), api.workOrders(id), api.notifications(id), api.audit(id)]);
+    setG(gr);
+    setWos(w);
+    setNotes(n);
+    setAudit(a);
+    setDept((d) => d || gr.department_id);
+  }, [id]);
+
+  useEffect(() => { load().catch((e) => setError(e instanceof ApiError ? e.message : "Could not load.")); }, [load]);
+
+  async function act(label: string, fn: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    try {
+      const r = await fn();
+      if (r && typeof r === "object" && "outcome" in r) setInfo(String((r as { outcome: string }).outcome));
+      else setInfo(`${label}: done`);
+      await load();
+      onChanged();
+    } catch (e) {
+      setError(e instanceof ApiError ? `${label}: ${e.message}` : `${label} failed`);
+      await load().catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!g) return <div className="card"><ErrorNote error={error} />{!error && <p className="muted">Loading…</p>}</div>;
+  const d = g.ai_details;
+  const open = g.status !== "Closed" && g.status !== "Resolved";
+  const needsReview = g.policy_decision === "HUMAN_REVIEW" && (g.status === "Submitted" || g.status === "Reopened");
+  const activeWo = wos.find((w) => w.status !== "COMPLETED");
+
+  return (
+    <div className="card detail">
+      <div className="detail-head">
+        <div>
+          <h2>{g.id}</h2>
+          <div>{g.category} / {g.subcategory}</div>
+          <div className="muted small">
+            {[g.locality, g.taluka].filter(Boolean).join(", ")} · filed {fmtTime(g.submitted_at)} · language {g.language}
+          </div>
+        </div>
+        <div className="col-end">
+          <div className="row gap">
+            <StatusBadge status={g.status} />
+            <PriorityBadge priority={g.priority} score={g.priority_score} />
+          </div>
+          <SlaLine sla={g.sla} />
+        </div>
+      </div>
+
+      <ErrorNote error={error} />
+      {info && <div className="info">{info}</div>}
+
+      {/* ------------------------------------------------ officer actions */}
+      <div className="action-bar">
+        {needsReview && (
+          <button className="btn" disabled={busy} onClick={() => act("Approve & route", async () => {
+            await api.officerAssign(g.id, dept, "Officer reviewed the AI suggestion and approved routing.");
+            await api.officerWorkOrder(g.id, g.priority === "CRITICAL" ? "ESCALATION" : "WORK_ORDER");
+          })}>
+            Approve &amp; route to {departments.find((x) => x.department_id === dept)?.department_name ?? dept}
+          </button>
+        )}
+        {open && (
+          <span className="row gap">
+            <select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Department">
+              {departments.map((x) => <option key={x.department_id} value={x.department_id}>{x.department_id} · {x.department_name}</option>)}
+            </select>
+            {dept !== g.department_id && (
+              <button className="btn-ghost" disabled={busy} onClick={() => act("Transfer", () => api.officerAssign(g.id, dept, "Transferred by officer."))}>
+                Transfer
+              </button>
+            )}
+          </span>
+        )}
+        {g.status === "In Progress" && !wos.length && (
+          <button className="btn-ghost" disabled={busy} onClick={() => act("Work order", () => api.officerWorkOrder(g.id, "WORK_ORDER"))}>
+            Create work order
+          </button>
+        )}
+        {activeWo && (
+          <button className="btn-ghost" disabled={busy}
+                  onClick={() => act("Department callback", () => api.completeWorkOrder(activeWo.id, note || "Work completed by field team."))}
+                  title="Simulates the department's webhook reporting the work done">
+            Simulate dept. completion ({activeWo.id})
+          </button>
+        )}
+      </div>
+      {(g.status === "In Progress" || g.status === "Resolved") && (
+        <div className="row gap action-bar">
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Resolution note (shown to the citizen)" />
+          {g.status === "In Progress" && (
+            <button className="btn" disabled={busy || !note.trim()} onClick={() => act("Resolve", () => api.officerStatus(g.id, "Resolved", note))}>
+              Resolve as officer
+            </button>
+          )}
+          {g.status === "Resolved" && (
+            <button className="btn-ghost" disabled={busy} onClick={() => act("Close", () => api.officerStatus(g.id, "Closed", note || "Closed by officer."))}>
+              Close
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ------------------------------------------------ evidence */}
+      <Section title="Agent summary" aside={<AiTag confidence={g.ai_confidence} />}>
+        <p>{g.ai_summary ?? "No agent summary (filed directly through the API)."}</p>
+        {g.description_en && <p className="muted"><strong>English summary:</strong> {g.description_en}</p>}
+        <blockquote className="original">{g.original_text}</blockquote>
+      </Section>
+
+      <Section title="Policy gate" aside={<DecisionBadge decision={g.policy_decision} />}>
+        <div className="chips">
+          {(g.policy_rule ?? "").split(" | ").filter(Boolean).map((r) => (
+            <span key={r} className={`chip ${/sensitive|identity|signal|fallback|low_agreement|request_human|confidence/.test(r) ? "chip-warn" : ""}`}>{r}</span>
+          ))}
+        </div>
+        {d?.review_reason && <p className="muted">Action agent asked for review: {d.review_reason}</p>}
+        {d?.confidence && <p className="small muted">Confidence: {d.confidence.method}</p>}
+        {d?.safety_scan && Object.keys(d.safety_scan).length > 0 && (
+          <p className="small">
+            Safety scan found:{" "}
+            {Object.entries(d.safety_scan).map(([k, v]) => <span key={k} className="chip chip-warn">{k}: {v.join(", ")}</span>)}
+          </p>
+        )}
+        {d?.intake && <p className="small muted">Intake: {d.intake.model} ({d.intake.source}) · {d.intake.reasoning}</p>}
+      </Section>
+
+      {d?.duplicate_candidate && (
+        <Section title="Possible duplicate">
+          <div className="row gap">
+            <span>
+              Looks like <strong>{d.duplicate_candidate.grievance_id}</strong>
+              {d.duplicate_candidate.similarity != null && <> (similarity {pct(d.duplicate_candidate.similarity)})</>}
+              <span className="muted"> · {d.duplicate_candidate.method}</span>
+            </span>
+            {g.incident_group_id ? (
+              <span className="badge">Linked: {g.incident_group_id}</span>
+            ) : (
+              <button className="btn-ghost" disabled={busy}
+                      onClick={() => act("Link incident", () => api.linkIncident(g.id, d.duplicate_candidate!.grievance_id))}>
+                Confirm same incident
+              </button>
+            )}
+          </div>
+        </Section>
+      )}
+
+      {d?.retrieval && (
+        <Section title="Similar past cases" aside={<span className="muted small">agreement {pct(d.retrieval.agreement)}</span>}>
+          <table className="table">
+            <thead><tr><th>Case</th><th>Category</th><th>Similarity</th><th>Took</th><th>Resolution</th></tr></thead>
+            <tbody>
+              {d.retrieval.cases.map((c) => (
+                <tr key={c.grievance_id} className={c.category_id === g.category_id ? "" : "row-dim"}>
+                  <td title={c.complaint_text}>{c.grievance_id}</td>
+                  <td>{c.category_id} <span className="muted small">{c.subcategory}</span></td>
+                  <td>{c.similarity.toFixed(3)}</td>
+                  <td>{c.resolution_days != null ? `${c.resolution_days}d / SLA ${c.sla_days}d` : c.status}</td>
+                  <td className="small">{c.resolution_text}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+      )}
+
+      <div className="grid-2 tight">
+        <Section title="Citizen">
+          {g.citizen ? (
+            <dl className="kv">
+              <dt>Name</dt><dd>{g.citizen.name ?? "–"}</dd>
+              <dt>Phone</dt><dd>{g.citizen.phone ?? "–"}</dd>
+              {g.identity_hiding && <><dt>Note</dt><dd className="muted">Identity hidden in every non-officer view</dd></>}
+            </dl>
+          ) : <p className="muted">Anonymous</p>}
+        </Section>
+        <Section title="Work orders">
+          {wos.length ? (
+            <ul className="notes">
+              {wos.map((w) => (
+                <li key={w.id}>
+                  <strong>{w.id}</strong> <span className="badge">{w.kind}</span> <span className="muted small">{w.status} · {w.webhook_id}</span>
+                  {typeof w.payload.instructions === "string" && <div className="small">{w.payload.instructions}</div>}
+                </li>
+              ))}
+            </ul>
+          ) : <p className="muted">None</p>}
+        </Section>
+      </div>
+
+      <div className="grid-2 tight">
+        <Section title="Status history"><Timeline events={g.events} /></Section>
+        <Section title="Messages to citizen"><Notifications items={notes} /></Section>
+      </div>
+
+      <Section title={`Audit log (${audit.length})`}>
+        <table className="table audit">
+          <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Model</th><th>Conf.</th><th>Reasoning</th></tr></thead>
+          <tbody>
+            {[...audit].reverse().map((a) => (
+              <tr key={a.id} className={a.outcome === "BLOCKED" ? "row-blocked" : ""}>
+                <td className="small">{fmtTime(a.timestamp)}</td>
+                <td><span className={`actor actor-${a.actor.toLowerCase()}`}>{a.actor}</span>{a.agent_name && <div className="muted small">{a.agent_name}</div>}</td>
+                <td>{a.action}{a.outcome === "BLOCKED" && <div className="blocked">BLOCKED · {a.policy_rule}</div>}</td>
+                <td className="small">{a.model ?? "–"}</td>
+                <td>{a.confidence != null ? a.confidence.toFixed(2) : "–"}</td>
+                <td className="small">{a.reasoning}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Section>
+    </div>
+  );
+}

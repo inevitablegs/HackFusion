@@ -36,7 +36,26 @@ class Settings(BaseSettings):
     langfuse_secret_key: str | None = None
     langfuse_host: str = "https://cloud.langfuse.com"
 
-    @field_validator("n8n_base_url", "langfuse_public_key", "langfuse_secret_key", mode="before")
+    # LLM providers, tried in this order. Each one is used only if configured, so with
+    # nothing set the agents are off and no AI request leaves the machine. All three
+    # speak the OpenAI-compatible chat API, so plain httpx is enough (no SDKs).
+    llm_order: str = "gemini,groq,ollama"
+    gemini_api_key: str | None = None  # free key: https://aistudio.google.com/apikey
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    groq_api_key: str | None = None  # free key: https://console.groq.com/keys
+    groq_model: str = "llama-3.3-70b-versatile"
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    ollama_base_url: str | None = None  # local, e.g. http://localhost:11434/v1
+    ollama_model: str = "qwen2.5:3b"
+    llm_timeout: float = 45.0
+    # Max model turns for the Action agent's tool loop.
+    action_max_turns: int = 4
+
+    @field_validator(
+        "n8n_base_url", "langfuse_public_key", "langfuse_secret_key",
+        "gemini_api_key", "groq_api_key", "ollama_base_url", mode="before",
+    )
     @classmethod
     def _blank_is_none(cls, v):
         return v or None

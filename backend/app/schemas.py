@@ -117,6 +117,10 @@ class GrievanceCreate(ActorFields):
     locality: str | None = None
     urgency: Literal["low", "medium", "high", "critical"] | None = None
     sentiment: str | None = None
+    review_flags: list[str] = Field(
+        default_factory=list, max_length=20,
+        description="Extra reasons to force human review (e.g. sensitive words found). Can only make the gate stricter.",
+    )
 
 
 class AssignIn(ActorFields):
@@ -187,6 +191,8 @@ class GrievanceOut(BaseModel):
     reopen_count: int
     sla: SlaOut
     citizen: CitizenOut | None
+    ai_summary: str | None = None
+    ai_details: dict | None = Field(default=None, description="Agent evidence; officer view only")
     events: list[EventOut] = []
 
 
@@ -235,3 +241,100 @@ class AuditLogOut(BaseModel):
     policy_rule: str | None
     outcome: str
     trace_id: str | None
+
+
+class WorkOrderComplete(ActorFields):
+    """Simulates the department's callback that the field work is done."""
+
+    actor: Literal["SYSTEM", "HUMAN_OFFICER"] = "SYSTEM"
+    note: str = Field(default="Work completed by field team.", max_length=2000)
+
+
+class LinkIncidentIn(ActorFields):
+    other_id: str = Field(description="Grievance to group with this one (same real-world incident)")
+
+
+# ---------------------------------------------------------------- notifications
+
+
+class NotificationIn(ActorFields):
+    grievance_id: str
+    message: str = Field(min_length=1, max_length=2000)
+    channel: Literal["in_app"] = "in_app"
+    language: str | None = None
+
+
+class NotificationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    grievance_id: str
+    channel: str
+    language: str
+    message: str
+    actor: str
+    status: str
+    created_at: datetime
+
+
+# ---------------------------------------------------------------- citizen chat (Intake agent)
+
+
+class ChatIn(BaseModel):
+    session_id: str | None = Field(default=None, description="Omit to start a new conversation")
+    message: str = Field(min_length=1, max_length=2000)
+
+
+class DraftOut(BaseModel):
+    description_en: str | None = None
+    category_id: str | None = None
+    category: str | None = None
+    subcategory: str | None = None
+    department_id: str | None = None
+    department_name: str | None = None
+    sla_days: int | None = None
+    sensitive: bool | None = None
+    taluka: str | None = None
+    locality: str | None = None
+    urgency: str | None = None
+    sentiment: str | None = None
+    confidence: float | None = None
+    source: str | None = Field(default=None, description="llm | fallback (no LLM available)")
+    model: str | None = None
+
+
+class ChatMessageOut(BaseModel):
+    role: Literal["citizen", "assistant"]
+    content: str
+    at: datetime
+
+
+class ChatOut(BaseModel):
+    session_id: str
+    state: Literal["collecting", "ready", "submitted"]
+    language: str | None
+    reply: str
+    missing_fields: list[str]
+    draft: DraftOut | None
+    grievance_id: str | None = None
+    messages: list[ChatMessageOut] = []
+
+
+class ConfirmIn(BaseModel):
+    citizen: CitizenIn | None = None
+    taluka: str | None = Field(default=None, description="Citizen correction on the confirmation card")
+    locality: str | None = Field(default=None, max_length=200)
+
+
+class AgentAction(BaseModel):
+    tool: str
+    by: Literal["agent", "fallback", "policy"]
+    ok: bool
+    detail: str
+
+
+class ConfirmOut(BaseModel):
+    session_id: str
+    reply: str
+    grievance: GrievanceOut
+    actions: list[AgentAction]

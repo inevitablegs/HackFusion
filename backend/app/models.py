@@ -138,6 +138,9 @@ class Grievance(SQLModel, table=True):
     resolution_actor: str | None = None
     resolution_text: str | None = None
     reopen_count: int = 0
+    # Phase 2: what the agents found, shown to officers as evidence (never as fact).
+    ai_summary: str | None = None
+    ai_details: dict | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
     embedding: list[float] | None = Field(default=None, sa_column=Column(Vector(EMBEDDING_DIM)))
 
 
@@ -191,3 +194,33 @@ class AuditLog(SQLModel, table=True):
     policy_rule: str | None = None
     outcome: str = "OK"  # OK | BLOCKED
     trace_id: str | None = None
+
+
+class Notification(SQLModel, table=True):
+    """Messages to the citizen. Stored locally (in-app); email/Telegram delivery comes later."""
+
+    __tablename__ = "notifications"
+
+    id: int | None = Field(default=None, primary_key=True)
+    grievance_id: str = Field(foreign_key="grievances.id", index=True)
+    channel: str = "in_app"
+    language: str = "en"
+    message: str
+    actor: str
+    status: str = "STORED"
+    created_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
+
+
+class ChatSession(SQLModel, table=True):
+    """A citizen's intake conversation, until it becomes a grievance."""
+
+    __tablename__ = "chat_sessions"
+
+    id: str = Field(primary_key=True)
+    state: str = "collecting"  # collecting | ready | submitted
+    language: str | None = None
+    messages: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False))
+    draft: dict | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
+    grievance_id: str | None = Field(default=None, foreign_key="grievances.id")
+    created_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
+    updated_at: datetime = Field(default_factory=utcnow, sa_column=_ts())

@@ -48,7 +48,7 @@
 └──────────────┬─────────────────────────┬────────────────────────┬────────────────────────┘
                │                         │                        │
      ┌─────────▼──────────┐   ┌──────────▼──────────────┐ ┌───────▼───────────────┐
-     │ PostgreSQL+pgvector│   │ LLM gateway (LiteLLM)   │ │ Langfuse Cloud (free) │
+     │ PostgreSQL+pgvector│   │ LLM client (httpx)      │ │ Langfuse Cloud (free) │
      │ (Docker, local)    │   │ 1. Gemini – free tier   │ │ traces, CoT,          │
      │ tables + embeddings│   │ 2. Groq   – free tier   │ │ public trace links    │
      └────────────────────┘   │ 3. Ollama – local backup│ └───────────────────────┘
@@ -70,9 +70,9 @@
 | ① | **Intake** | LLM, multi-turn, structured output | Raw text/voice (mr/hi/en) → `GrievanceDraft {category_id, subcategory, description_en, original_text, language, taluka, locality, urgency, missing_fields[], sentiment, confidence}` | Asks follow-up questions until required fields are filled. Shows the citizen a confirmation card. Keeps the original-language text. |
 | ② | **Policy Gate** | **Deterministic code** (+ LLM for the explanation text only) | Draft + category row → `{decision: AUTO_ALLOWED / HUMAN_REVIEW, rule_applied, reasons[]}` | `HUMAN_REVIEW` if `sensitive` OR `identity_hiding` OR `auto_resolution_allowed=False` OR `confidence < 0.80` OR the category is unclear. If `identity_hiding`, mask PII in every view. |
 | ③ | **Case Memory (RAG)** | Vector search + LLM | Complaint → top-k (5) similar history cases + "precedent summary" | Shown as evidence with case IDs. Also used for confidence: do most of the top-5 neighbours share the predicted category? |
-| ④ | **Duplicate / Incident** | Vector + rules (+ LLM yes/no check) | New grievance → `incident_group_id` candidate | Candidate = cosine ≥ 0.82 AND same taluka (+ locality bonus) AND within 7 days. The LLM confirms "same incident?". The link is **suggested** for officer confirmation. Each grievance keeps its own ID. |
+| ④ | **Duplicate / Incident** | Vector + rules (+ LLM yes/no check) | New grievance → `incident_group_id` candidate | Candidate = cosine ≥ 0.92 AND same taluka AND within 7 days (e5 scores are compressed: unrelated pairs have a median of 0.80, so 0.82 matched almost everything). Without embeddings: same category + taluka + locality. The link is **suggested**; an officer confirms it. Each grievance keeps its own ID. |
 | ⑤ | **Priority / Triage** | Formula + LLM urgency | → `priority_score 0–100` | `0.35·severity(default_priority) + 0.25·urgency(LLM) + 0.25·affected_population(group size, public-facility flag) + 0.15·vulnerability`. **Not** just the number of complaints. |
-| ⑥ | **Action** | LLM tool use (strict tools) | Gate decision + context → tool calls | Tools: `assign_department`, `create_work_order` (fires the mock webhook), `update_status`, `notify_citizen`, `link_to_incident`, `request_human_review`. There is **no** close/reject tool for sensitive cases: the tool layer refuses it as well. |
+| ⑥ | **Action** | LLM tool use (strict tools) | Gate decision + context → tool calls | Runs only on `AUTO_ALLOWED` cases. Tools: `assign_department`, `create_work_order` (fires the mock webhook), `notify_citizen`, `request_human_review`, bound to one grievance. There is **no** status/close/reject tool; any other tool name is refused and audited as `BLOCKED`. Fixed rules finish whatever the model skips. |
 | ⑦ | **SLA / Predictive** | Scheduled job + stats/ML + LLM explanation | Open grievances → `sla_alerts` | `due = submitted + sla_days`. Breach risk = historical P(duration > SLA \| dept, category, taluka), adjusted for elapsed time and current queue load. Alert if risk ≥ 0.6 or elapsed ≥ 70% of the SLA. **Recurrence:** ≥ 3 same subcategory + locality in 30 days → chronic-issue alert to the supervisor. |
 | ⑧ | **Resolution & Dispute** | Code + LLM message drafting | Dept marks done → citizen asked to confirm | Confirm → `Closed` (actor AI_SYSTEM only if non-sensitive, otherwise HUMAN_OFFICER). Dispute → automatically `Reopened`, priority bumped, escalation to the supervisor. |
 
@@ -112,7 +112,7 @@ The PS does **not** prescribe a language, framework, database or frontend. Every
 | Layer | Choice | Why | Alternative |
 |---|---|---|---|
 | **LLM** | **Google Gemini Flash** (free tier, key from Google AI Studio) | Free, good at Marathi/Hindi, supports tool calling and JSON-schema output | **Groq** free tier (Llama / Qwen models, very fast) as the automatic fallback; **Ollama** local as the offline backup |
-| **LLM gateway** | **LiteLLM** (open-source Python library) | One interface for Gemini, Groq and Ollama, with automatic fallback when a free quota runs out, and a built-in Langfuse callback | Direct provider SDKs |
+| **LLM client** | **Plain `httpx`** against the OpenAI-compatible APIs of Gemini, Groq and Ollama (`app/llm.py`, ~150 lines) | One interface with automatic fallback when a free quota runs out, no extra dependencies to download | LiteLLM (the original plan; dropped to avoid a large install) |
 | **Agent orchestration** | Plain Python state machine + manual tool-call loop | Policy gate and human-review pauses must be deterministic, and every step must be traced | LangGraph (free, if the team already knows it) |
 | **Backend / mock API** | **FastAPI** + Pydantic + SQLModel/SQLAlchemy | Fast to build, auto OpenAPI docs (good for the README), same language as the AI code | Node + Express |
 | **Database** | **PostgreSQL 16 + pgvector** (Docker, local) | One database for relational data, vectors, and time/location filters in a single SQL query | SQLite + ChromaDB (simpler, weaker) |
@@ -173,7 +173,7 @@ Free tiers cap requests per minute and per day, so the design keeps LLM calls lo
 
 1. **Code instead of LLM wherever possible.** Policy gate, priority formula, SLA math and duplicate candidate search are all code or SQL. Policy and SLA explanations are **templates** filled from data, not LLM calls.
 2. **About 3–5 LLM calls per grievance:** Intake (1–3 turns), Action plan (1), and a duplicate yes/no check (only when a candidate is found).
-3. **Fallback chain in LiteLLM:** Gemini → Groq → Ollama. A rate-limit error (HTTP 429) switches provider automatically, and the switch is visible in the trace.
+3. **Fallback chain in the LLM client:** Gemini → Groq → Ollama. A rate-limit error (HTTP 429) switches provider automatically, and the switch is visible in the trace.
 4. **Spread the load:** Intake (where Marathi quality matters most) on Gemini; short yes/no checks on Groq.
 5. **Cache during development:** cache LLM responses by prompt hash on disk, so re-running tests doesn't use up quota.
 6. **One free key per teammate:** each member uses their own key in their own `.env`. Never commit keys.
@@ -185,7 +185,7 @@ The team has a GCP free-trial account. Its credits are free, and a trial account
 
 | Use | Service | Why |
 |---|---|---|
-| **Main LLM during demo/judging** | Gemini on **Vertex AI** | Much higher rate limits than the AI Studio free tier, and paid-tier data terms (prompts aren't used for training). In LiteLLM it's only a config change (`vertex_ai/…`) |
+| **Main LLM during demo/judging** | Gemini on **Vertex AI** | Much higher rate limits than the AI Studio free tier, and paid-tier data terms (prompts aren't used for training). Vertex also has an OpenAI-compatible endpoint, so it is one more provider entry (it needs a short-lived Google access token instead of an API key) |
 | Better Marathi/Hindi voice (optional) | Cloud Speech-to-Text (Chirp model) | Stronger Indian-language accuracy than local Whisper |
 | Translation check (optional) | Cloud Translation | Only if needed |
 | Live demo URL (optional) | Cloud Run | Hosts the API; it scales to zero, so idle time costs nothing |
@@ -195,7 +195,7 @@ The team has a GCP free-trial account. Its credits are free, and a trial account
 2. **Set a budget alert** (Billing → Budgets) at a small amount, so any unexpected usage is visible.
 3. Check the trial's **expiry date** against the hackathon dates.
 4. **Don't plan on GPUs or partner models** (such as Claude in Model Garden): trial accounts often can't use them, and Marketplace items may not be covered by credits.
-5. Keep the LiteLLM fallback chain, so if the credits run out or expire the app falls back to the free tiers.
+5. Keep the fallback chain, so if the credits run out or expire the app falls back to the free tiers.
 
 > Free-tier data may be used by the provider to improve its models. That's fine here because all the data is synthetic, but never put real personal data into a free-tier prompt.
 
@@ -255,7 +255,7 @@ GET   /api/incident-groups                    duplicate groups for the admin vie
 POST  /api/incident-groups/{id}/confirm       officer confirms a suggested group
 GET   /api/alerts                             SLA breach / escalation / recurrence alerts
 POST  /api/notifications                      mock email / WhatsApp status updates
-POST  /api/chat          (SSE stream)         citizen chat with the Intake agent
+POST  /api/chat                               citizen chat with the Intake agent (JSON; streaming later)
 POST  /api/voice/transcribe                   voice → text (mr / hi / en)
 ```
 
@@ -303,14 +303,14 @@ sequenceDiagram
 
 ---
 
-## 9. LLM implementation notes (free-tier models via LiteLLM)
+## 9. LLM implementation notes (free-tier models)
 
 - **Validate every LLM output with Pydantic.** Ask for JSON (JSON-schema response format on Gemini, JSON mode or tool calling on Groq), then parse it with Pydantic. On failure, retry once with the error message; if it still fails, send the case to human review. Free and small models break JSON more often than paid ones, so this matters.
 - **Keep tool schemas small and flat** (few parameters, enums for status and department IDs) so every provider in the fallback chain can call them reliably.
 - **Record the real model** that answered (`gemini-…`, `groq/…`, `ollama/…`) in `audit_logs.model`. With fallbacks this can change from call to call.
 - **Confidence never comes from the LLM alone.** Combine it with agreement among the top-5 retrieved cases, so a weaker fallback model can't push a case into auto-resolution.
 - **Temperature 0** for classification and policy-related calls, so demos are repeatable.
-- **Stream** the citizen chat (SSE) so replies appear live.
+- **Stream** the citizen chat (SSE) so replies appear live. *(Not yet: Phase 2 returns whole JSON replies, because the reply and the draft come in one validated object.)*
 - Check each provider's current free-tier limits and model names on their site when setting up, because they change often.
 
 ---
