@@ -402,29 +402,31 @@ footer{padding:34px 0 50px;color:var(--ink-3);font-size:13px;border-top:1px soli
 <!-- 08 STACK -->
 <section class="block" id="stack">
   <div class="sec-head"><span class="sec-num">08</span><h2>Tech stack: zero budget</h2></div>
-  <p class="sub">Every piece is open source on the laptop or a free tier. Checked against our machine: Ryzen 5 5600H · 16 GB RAM · RTX 3050 with 4 GB of video memory · Docker, Python 3.12 and Node 24 installed.</p>
+  <p class="sub">One main provider (Google) for the AI work, one free fallback, and one database. Everything is a free tier, open source on the laptop, or covered by the team's GCP trial credits (project <code>aaroca-staging</code>). Laptop: Ryzen 5 5600H · 16 GB RAM · RTX 3050 4 GB · Docker, Python 3.12, Node 24.</p>
   <div class="grid-3 stack" id="stackGrid"></div>
-  <div class="total"><div><b>Total spend</b><div class="small muted">GCP free-trial credits are optional: Vertex Gemini for higher limits during the demo. Set a budget alert.</div></div><div class="amt">₹0</div></div>
+  <div class="total"><div><b>Total spend</b><div class="small muted">GCP trial credits pay for voice (Chirp 3) and, for judging, Vertex AI Gemini and embeddings without the free-tier daily caps. A trial account isn't charged unless upgraded. Set a budget alert.</div></div><div class="amt">₹0</div></div>
   <div class="grid-2" style="margin-top:16px">
     <div class="card">
-      <h3>Staying under free-tier LLM limits</h3>
-      <ul class="clean small">
-        <li><b>Code, not LLM</b>, for the policy gate, priority, SLA math and duplicate candidates. Explanations are filled-in templates.</li>
-        <li><b>About 3–5 LLM calls per grievance</b>: intake (1–3), action plan (1), duplicate check (only if a candidate exists).</li>
-        <li><b>LiteLLM fallback:</b> Gemini → Groq → Ollama when a provider returns 429; the switch is visible in the trace.</li>
-        <li>Cache responses by prompt hash during development, use one free key per teammate, and record the demo early.</li>
-      </ul>
+      <h3>Online and offline modes</h3>
+      <table>
+        <tr><th>Piece</th><th>Online (main)</th><th>Offline / fallback</th></tr>
+        <tr><td>LLM</td><td>Gemini 2.5 Flash</td><td>Groq llama-3.3-70b · then rule-based intake</td></tr>
+        <tr><td>Embeddings</td><td>gemini-embedding-001 · 768d</td><td>multilingual-e5-small · 384d, on the laptop</td></tr>
+        <tr><td>Speech-to-text</td><td>Google Chirp 3 · asia-south1</td><td>Browser Web Speech API · or type</td></tr>
+        <tr><td>Database</td><td>Supabase Postgres + pgvector</td><td>Same schema in Docker / local Supabase</td></tr>
+        <tr><td>Webhooks</td><td>n8n (optional)</td><td>Built-in mock department receiver</td></tr>
+      </table>
+      <p class="small muted" style="margin:8px 0 0">Switches are env settings: <code>LLM_ORDER</code>, <code>GEMINI_EMBEDDINGS</code>, <code>STT_PROVIDER</code>, <code>DATABASE_URL</code>, <code>WEBHOOK_BASE_URL</code>. <code>LLM_ORDER=none</code> runs fully offline.</p>
     </div>
     <div class="card">
-      <h3>What runs on the laptop</h3>
-      <table>
-        <tr><th>Component</th><th>Fits?</th></tr>
-        <tr><td>Postgres + n8n + Mailpit (Docker)</td><td>✅ about 1 GB RAM</td></tr>
-        <tr><td>faster-whisper large-v3-turbo int8 (GPU)</td><td>✅ about 2 GB of video memory</td></tr>
-        <tr><td>multilingual-e5-small embeddings (CPU)</td><td>✅ about 0.5 GB RAM</td></tr>
-        <tr><td>Ollama 3–4B (offline backup)</td><td>⚠️ weak Marathi; emergency only</td></tr>
-        <tr><td>7B+ local chat model / self-hosted Langfuse</td><td>❌ too heavy → free cloud tiers</td></tr>
-      </table>
+      <h3>Staying under free-tier limits</h3>
+      <ul class="clean small">
+        <li><b>Code, not LLM</b>, for the policy gate, priority, SLA math and duplicate candidates. Explanations are filled-in templates.</li>
+        <li><b>About 3–5 LLM calls per grievance</b>: intake (1–3), action plan (1), duplicate check (only if a candidate exists), plus one embedding call.</li>
+        <li><b>Fallback in our own httpx client:</b> Gemini → Groq on a 429 or error; the model that answered is written to the audit row and the trace.</li>
+        <li><b>Embedding quota:</b> the Gemini free tier allows 1,000 embedding requests a day per project, and each text in a batch counts. Embed the 800 history cases once and keep the database; search stays on e5 until every history case has a Gemini vector.</li>
+        <li>Use one free key per teammate, never commit keys, and record the demo early.</li>
+      </ul>
     </div>
   </div>
 </section>
@@ -544,12 +546,12 @@ $('#ins3').innerHTML = `Only ${sensCats.length} of ${D.cats.length} subcategorie
 
 /* ---------- capabilities ---------- */
 const CAPS = [
-  ['🎙️', 'Conversational Intake', 'VOICE + TEXT', 'Messy complaints in Marathi, Hindi or English become a structured draft (category, description, location, urgency, missing details). The citizen confirms before it is submitted.', '<b>How:</b> faster-whisper speech-to-text → Intake agent (LLM, JSON output validated with Pydantic) asks follow-up questions, then shows a confirm card.'],
+  ['🎙️', 'Conversational Intake', 'VOICE + TEXT', 'Messy complaints in Marathi, Hindi or English become a structured draft (category, description, location, urgency, missing details). The citizen confirms before it is submitted.', '<b>How:</b> Google Chirp 3 speech-to-text (browser recognition as fallback) → Intake agent (LLM, JSON output validated with Pydantic) asks follow-up questions, then shows a confirm card.'],
   ['🛡️', 'Safety & Policy Enforcement', 'SOURCE OF TRUTH', 'The Category Master decides between auto and human handling using the Sensitive and Identity-Hiding flags plus a confidence threshold. Sensitive cases are never auto-closed.', '<b>How:</b> a deterministic gate in code reads the CSV flags (nothing hard-coded), plus a 403 guard in the API. The LLM never decides policy.'],
-  ['🧠', 'Case Memory (RAG)', 'EVIDENCE-BASED', 'Embed the past grievances and retrieve the top-k similar cases as supporting evidence, not as the final decision.', '<b>How:</b> multilingual-e5-small embeddings in pgvector → top-5 cases with their IDs, shown to officers and logged in the trace.'],
-  ['🧩', 'Duplicate Detection & Grouping', 'NO SILENT DROPS', 'Group related complaints into one incident using meaning, location and time window. Each grievance keeps its own reference number and gets its own updates.', '<b>How:</b> cosine ≥ 0.82 AND same taluka AND within 7 days → LLM yes/no check → suggested group for the officer to confirm.'],
+  ['🧠', 'Case Memory (RAG)', 'EVIDENCE-BASED', 'Embed the past grievances and retrieve the top-k similar cases as supporting evidence, not as the final decision.', '<b>How:</b> Gemini embeddings (e5-small offline) in pgvector → top-5 cases with their IDs, shown to officers and logged in the trace with the model used.'],
+  ['🧩', 'Duplicate Detection & Grouping', 'NO SILENT DROPS', 'Group related complaints into one incident using meaning, location and time window. Each grievance keeps its own reference number and gets its own updates.', '<b>How:</b> same taluka AND within 7 days AND not sensitive (SQL) → cosine ≥ 0.889 (Gemini) or ≥ 0.92 (e5) → LLM yes/no check → suggested group for the officer to confirm.'],
   ['📈', 'Predictive Intelligence', 'PROACTIVE', 'Spot cases likely to miss their deadline or recur, and escalate before the delay happens.', '<b>How:</b> a scheduled job estimates breach risk from historical rates per department, category and taluka, plus elapsed time and queue load. ≥ 3 repeats in 30 days → chronic-issue alert.'],
-  ['⚙️', 'Real-world Action (Tool Use)', 'AGENTIC TOOLS', 'Do not just talk: update the database, assign the department, trigger webhooks and send status updates.', '<b>How:</b> the Action agent calls our mock API as tools → n8n webhook per <code>MOCK-WEBHOOK-Dxxx</code> → email or Telegram notification.'],
+  ['⚙️', 'Real-world Action (Tool Use)', 'AGENTIC TOOLS', 'Do not just talk: update the database, assign the department, trigger webhooks and send status updates.', '<b>How:</b> the Action agent calls our mock API as tools → signed webhook per <code>MOCK-WEBHOOK-Dxxx</code> (built-in receiver or n8n, retried on failure) → in-app and email notification.'],
 ];
 CAPS.forEach(([ic, t, tag, d, how], i) => $('#caps').appendChild(el('div', {class: 'card cap'}, `<div class="num">${i + 1}</div><div style="font-size:24px">${ic}</div><span class="tag accent">${tag}</span><h3 style="margin-top:8px">${t}</h3><p>${d}</p><div class="how">${how}</div>`)));
 
@@ -584,7 +586,7 @@ function runGate() {
   $('#reasons').innerHTML = reasons.map(([i, t]) => `<li><span>${i}</span><span>${t}</span></li>`).join('');
   const rule = human ? reasons.filter(r => r[0] !== '🔒' && r[0] !== '🛡️').map(r => r[1].match(/<b>(.*?)<\/b>/)[1].replace('&lt;', '<')).join(' | ') : `${c.category_id}.auto_resolution_allowed = True`;
   const audit = {
-    actor: 'AI_SYSTEM', model: 'gemini-flash (via LiteLLM)', confidence: +conf.toFixed(2), timestamp: new Date().toISOString().slice(0, 19) + 'Z',
+    actor: 'AI_SYSTEM', model: 'gemini:gemini-2.5-flash', confidence: +conf.toFixed(2), timestamp: new Date().toISOString().slice(0, 19) + 'Z',
     reasoning: human ? `Routed to human review: ${rule}.` : `Auto workflow allowed: ${c.subcategory}, non-sensitive, confidence above threshold.`,
     agent_name: 'policy_gate', action: human ? 'request_human_review' : 'approve_auto_workflow', target_id: 'GRV-2026-00417',
     policy_rule: rule, trace_id: 'lf-trace-7c1e…'
@@ -596,24 +598,24 @@ runGate();
 
 /* ---------- architecture ---------- */
 const N = {
-  citizen: {k: 'Frontend', t: 'Citizen App', code: false, d: 'Chat with a 🎤 button. Speak or type in Marathi, Hindi or English, see the draft card, confirm, track by ID, and confirm or dispute the resolution.', i: 'Voice / text from the citizen', o: 'Chat messages over SSE; confirm / dispute actions', tech: 'React + Vite + TS, Tailwind, shadcn/ui, browser speechSynthesis (read replies aloud)'},
-  admin: {k: 'Frontend', t: 'Officer / Admin Dashboard', code: false, d: 'Queue with the AI summary, sentiment, confidence, policy-gate reason, retrieved cases, duplicate groups and SLA / escalation alerts. Includes an audit-log viewer and the GIS hotspot map (bonus).', i: 'API data', o: 'Officer decisions (review, close, confirm group)', tech: 'React, TanStack Query, Recharts, Leaflet + OpenStreetMap'},
-  intake: {k: 'Agent ① · LLM', t: 'Intake Agent', code: false, d: 'Turns a messy multilingual complaint into a structured draft. Asks follow-up questions for missing details, then the citizen confirms the draft before submission.', i: 'Text / transcript, chat history', o: 'GrievanceDraft {category_id, description_en, original_text, language, taluka, locality, urgency, missing_fields, sentiment, confidence}', tech: 'Gemini (free) via LiteLLM · JSON output validated by Pydantic · 1–3 calls'},
+  citizen: {k: 'Frontend', t: 'Citizen App', code: false, d: 'Chat with a 🎤 button. Speak or type in Marathi, Hindi or English, see the draft card, confirm, track by ID, and confirm or dispute the resolution.', i: 'Voice / text from the citizen', o: 'Chat messages over SSE; confirm / dispute actions', tech: 'React + Vite + TypeScript, plain CSS · MediaRecorder → /api/voice/transcribe (or browser recognition) · speechSynthesis reads replies aloud'},
+  admin: {k: 'Frontend', t: 'Officer / Admin Dashboard', code: false, d: 'Queue with the AI summary, sentiment, confidence, policy-gate reason, retrieved cases, duplicate groups and SLA / escalation alerts. Includes an audit-log viewer and the GIS hotspot map (bonus).', i: 'API data', o: 'Officer decisions (review, close, confirm group)', tech: 'React + TypeScript · officer sign-in (HMAC tokens, roles) · SVG taluka hotspot map (no tile service)'},
+  intake: {k: 'Agent ① · LLM', t: 'Intake Agent', code: false, d: 'Turns a messy multilingual complaint into a structured draft. Asks follow-up questions for missing details, then the citizen confirms the draft before submission.', i: 'Text / transcript, chat history', o: 'GrievanceDraft {category_id, description_en, original_text, language, taluka, locality, urgency, missing_fields, sentiment, confidence}', tech: 'Gemini 2.5 Flash → Groq fallback (own httpx client) · JSON validated by Pydantic · 1–3 calls'},
   gate: {k: 'Agent ② · CODE', t: 'Policy Gate', code: true, d: 'Deterministic rules read from the Category Master: sensitive, identity_hiding and auto_resolution_allowed, plus confidence ≥ 0.80. The LLM cannot override it.', i: 'Draft + category row + confidence', o: '{decision: AUTO_ALLOWED | HUMAN_REVIEW, rule_applied, reasons[]}', tech: 'Python function + unit tests (“sensitive is never auto-closed”) · 0 LLM calls'},
-  rag: {k: 'Agent ③ · Retrieval', t: 'Case Memory (RAG)', code: false, d: 'Finds the top-5 most similar past grievances. They are shown as evidence and also feed the confidence score (do the neighbours agree on the category?).', i: 'Complaint embedding', o: 'Top-5 case IDs + resolutions + durations', tech: 'multilingual-e5-small (local) + pgvector cosine search · 0–1 LLM calls'},
-  dup: {k: 'Agent ④ · Hybrid', t: 'Duplicate / Incident Agent', code: false, d: 'Candidates are similar in meaning (≥ 0.82), from the same taluka, and within 7 days. A short LLM yes/no check confirms. The group is only suggested; each grievance keeps its ID.', i: 'New grievance + recent open ones', o: 'Suggested incident_group_id', tech: 'SQL + pgvector · 1 small LLM call (Groq) only if a candidate exists'},
+  rag: {k: 'Agent ③ · Retrieval', t: 'Case Memory (RAG)', code: false, d: 'Finds the top-5 most similar past grievances. They are shown as evidence and also feed the confidence score (do the neighbours agree on the category?).', i: 'Complaint embedding', o: 'Top-5 case IDs + resolutions + durations', tech: 'gemini-embedding-001 (768d) online, multilingual-e5-small (384d) offline · pgvector HNSW cosine · never compares across models'},
+  dup: {k: 'Agent ④ · Hybrid', t: 'Duplicate / Incident Agent', code: false, d: 'Hard filters in SQL first: same taluka, within 7 days, not closed, not sensitive. Then similarity with a threshold per model (Gemini ≥ 0.889, e5 ≥ 0.92; each lets through ≤ 0.03% of different-category pairs). A short LLM yes/no check confirms. The group is only suggested; each grievance keeps its ID.', i: 'New grievance + recent open ones', o: 'Suggested incident_group_id', tech: 'SQL + pgvector · 1 small LLM call (Groq) only if a candidate exists'},
   triage: {k: 'Agent ⑤ · CODE', t: 'Priority / Triage', code: true, d: 'priority = 0.35·severity + 0.25·urgency + 0.25·affected population + 0.15·vulnerability. Not just the number of complaints.', i: 'Category priority, LLM urgency, group size', o: 'priority_score 0–100', tech: 'Python formula · 0 LLM calls'},
-  action: {k: 'Agent ⑥ · LLM + tools', t: 'Action Agent', code: false, d: 'Plans and executes the next steps by calling the mock API: assign the department, create a work order (fires the webhook), update status, notify the citizen, link to an incident. There is no reject tool, and no close tool for sensitive cases.', i: 'Gate decision + context', o: 'Tool calls → DB changes + audit rows', tech: 'Gemini tool calling via LiteLLM · small flat tool schemas · 1 call'},
-  sla: {k: 'Agent ⑦ · Scheduled', t: 'SLA / Predictive Agent', code: true, d: 'Runs every few minutes. Breach risk = historical P(duration > SLA | department, category, taluka), adjusted for elapsed time and queue load. Alerts at risk ≥ 0.6 or 70% of the SLA elapsed. ≥ 3 repeats in 30 days → chronic-issue alert.', i: 'Open grievances + history stats', o: 'sla_alerts, escalations to supervisors', tech: 'APScheduler + scikit-learn / empirical rates · explanations are templates'},
+  action: {k: 'Agent ⑥ · LLM + tools', t: 'Action Agent', code: false, d: 'Plans and executes the next steps by calling the mock API: assign the department, create a work order (fires the webhook), update status, notify the citizen, link to an incident. There is no reject tool, and no close tool for sensitive cases.', i: 'Gate decision + context', o: 'Tool calls → DB changes + audit rows', tech: 'Gemini tool calling (Groq fallback) · small flat tool schemas · unknown tools refused and audited · 1 call'},
+  sla: {k: 'Agent ⑦ · Scheduled', t: 'SLA / Predictive Agent', code: true, d: 'Runs every few minutes. Breach risk = historical P(duration > SLA | department, category, taluka), adjusted for elapsed time and queue load. Alerts at risk ≥ 0.6 or 70% of the SLA elapsed. ≥ 3 repeats in 30 days → chronic-issue alert.', i: 'Open grievances + history stats', o: 'sla_alerts, escalations to supervisors', tech: 'asyncio loop in FastAPI · Laplace-smoothed empirical breach rates (no training) · explanations are templates'},
   res: {k: 'Agent ⑧ · Hybrid', t: 'Resolution & Dispute', code: true, d: 'When the department finishes, the citizen is asked to confirm. Confirm → Closed (AI_SYSTEM only if non-sensitive). Dispute → automatically Reopened, priority raised, supervisor escalation.', i: 'Department completion, citizen reply', o: 'Status change + notification', tech: 'State machine + message templates'},
   api: {k: 'Backend', t: 'Mock API (our "CMS")', code: true, d: 'Serves the 3 datasets and all grievance state. Agents may act only through it, and every write creates an audit row. Returns 403 if AI_SYSTEM tries to close a sensitive case.', i: 'HTTP from agents + frontend', o: 'JSON + audit_logs rows', tech: 'FastAPI + Pydantic + SQLModel · OpenAPI docs for the README'},
-  db: {k: 'Data', t: 'PostgreSQL + pgvector', code: true, d: 'One database for categories, departments, history (+ embeddings), grievances, events, incident groups, work orders, alerts, notifications and audit logs.', i: 'SQL', o: 'Rows + vector search', tech: 'Postgres 16 + pgvector in Docker · ₹0'},
-  emb: {k: 'Service', t: 'Multilingual Embeddings', code: false, d: 'Multilingual embeddings, so a Marathi complaint can match English or Hindi history. The 800 rows are embedded once and stored.', i: 'Text', o: '1024-dim vectors', tech: 'sentence-transformers, local · ₹0'},
-  stt: {k: 'Service', t: 'Speech-to-Text', code: false, d: 'Transcribes Marathi and Hindi voice notes on the laptop GPU.', i: 'Audio', o: 'Transcript + detected language', tech: 'faster-whisper large-v3-turbo int8 on the RTX 3050 · ₹0 (optional: GCP Chirp via trial credits)'},
-  sched: {k: 'Service', t: 'Scheduler', code: true, d: 'Triggers the SLA / predictive agent periodically.', i: '—', o: 'Job runs', tech: 'APScheduler inside FastAPI'},
-  llm: {k: 'External · free', t: 'LLM Gateway', code: false, d: 'One interface to several free providers with automatic fallback on rate limits. The model that actually answered is recorded in every audit row.', i: 'Prompts', o: 'Completions / tool calls', tech: 'LiteLLM → Gemini free tier → Groq free tier → Ollama local (optional: Vertex Gemini on GCP trial credits)'},
+  db: {k: 'Data', t: 'Supabase Postgres + pgvector', code: true, d: 'One database for categories, departments, history, grievances, events, incident groups, work orders, alerts, notifications and audit logs. Each history case and grievance stores two vectors (Gemini 768d, e5 384d), each with its own HNSW index. Hard filters and similarity run in one SQL query.', i: 'SQL', o: 'Rows + vector search', tech: 'Supabase (Mumbai) for the shared/hosted DB · local Supabase or Docker Postgres 16 offline · Alembic migrations · only DATABASE_URL changes · ₹0'},
+  emb: {k: 'Service', t: 'Embeddings (dual)', code: false, d: 'Marathi, Hindi and English share one vector space. Measured on 51 unseen scenarios: Gemini picks the right category by similar-case vote 80% of the time vs 61% for e5 (Marathi 80% vs 33%). The 800 history rows are embedded once with each model.', i: 'Text', o: '768-dim (Gemini) + 384-dim (e5) vectors', tech: 'gemini-embedding-001 (free tier; Vertex on credits for judging) + multilingual-e5-small on the laptop CPU · ₹0'},
+  stt: {k: 'Service', t: 'Speech-to-Text', code: false, d: 'The browser records up to ~55 s; the API sends it to Google and returns text to the input box for the citizen to check and edit. Nothing is filed from voice directly, and audio is not stored.', i: 'Audio (webm/ogg, ≤ 8 MB) + language mr / hi / en', o: 'Transcript', tech: 'Google Speech-to-Text v2 · Chirp 3 · asia-south1 (Mumbai) · GCP credits · fallback: browser Web Speech API (STT_PROVIDER=browser)'},
+  sched: {k: 'Service', t: 'Scheduler', code: true, d: 'Triggers the SLA / predictive agent periodically.', i: '—', o: 'Job runs', tech: 'asyncio loop inside FastAPI (SLA scan every 5 min, webhook outbox every 15 s)'},
+  llm: {k: 'External · free tier / credits', t: 'LLM client', code: false, d: 'One OpenAI-compatible interface with automatic fallback on rate limits and errors. The model that actually answered is recorded in every audit row. LLM_ORDER=none runs the rule-based path fully offline.', i: 'Prompts', o: 'Completions / tool calls', tech: 'Own httpx client (~150 lines) · LLM_ORDER=gemini,groq · Gemini 2.5 Flash → Groq llama-3.3-70b · Ollama optional offline · Vertex Gemini on credits for judging'},
   lf: {k: 'External · free', t: 'Langfuse (mandatory)', code: false, d: 'One trace per grievance, with each agent as a span: hand-offs, retrieved case IDs, confidence, gate outcome, tool results. Judges get a public trace link.', i: 'Spans from every agent', o: 'Public trace URL', tech: 'Langfuse Cloud Hobby plan · @observe decorator · ₹0'},
-  n8n: {k: 'External · free', t: 'n8n Webhooks → Notifications', code: false, d: 'One webhook per MOCK-WEBHOOK-Dxxx receives work orders and escalations, then sends email (Mailpit / Gmail) and Telegram messages.', i: 'Webhook POST', o: 'Mock work order + email / Telegram', tech: 'n8n self-hosted in Docker · Mailpit · Telegram Bot API · ₹0'},
+  n8n: {k: 'External · free', t: 'Webhooks → Notifications', code: false, d: 'Every route, resolve and escalation POSTs a signed webhook to MOCK-WEBHOOK-Dxxx. A built-in mock department receiver works with nothing extra running; n8n is optional for a visual demo. Failed sends are retried by the outbox. Citizens get in-app updates, plus email when SMTP is set.', i: 'Webhook POST (HMAC-SHA256 signed)', o: 'Mock work order + in-app / email update', tech: 'Built-in receiver · n8n optional (compose profile) · Mailpit / Gmail SMTP · WhatsApp simulated · ₹0'},
 };
 const NUM = {intake: '①', gate: '②', rag: '③', dup: '④', triage: '⑤', action: '⑥', sla: '⑦', res: '⑧'};
 const nb = (id, extra = '') => `<button class="node ${N[id].code ? 'code' : ''}" data-id="${id}" ${extra}>${NUM[id] ? NUM[id] + ' ' : ''}${N[id].t}${N[id].code ? ' <span class="b">code</span>' : ''}</button>`;
@@ -624,11 +626,11 @@ $('#layers').innerHTML = `
     <div class="pipeline">${nb('intake')}<span class="arrow">→</span>${nb('gate')}<span class="arrow">→</span>${nb('rag')}<span class="arrow">→</span>${nb('dup')}<span class="arrow">→</span>${nb('triage')}<span class="arrow">→</span>${nb('action')}</div>
     <div class="subrow"><span class="small muted">Background &amp; lifecycle:</span>${nb('sla')}${nb('res')}</div></div>
   <div class="connector"><span>tools = HTTP calls</span></div>
-  <div class="layer"><div class="lh"><span class="name">🔌 Mock backend API</span><span class="tag good">8 official + 9 added routes</span></div><div class="nodes">${nb('api')}</div></div>
-  <div class="connector"><span>SQL · local services</span></div>
-  <div class="layer"><div class="lh"><span class="name">💾 Data &amp; local services · laptop</span><span class="tag good">₹0</span></div><div class="nodes">${nb('db')}${nb('emb')}${nb('stt')}${nb('sched')}</div></div>
+  <div class="layer"><div class="lh"><span class="name">🔌 Mock backend API</span><span class="tag good">8 official + extra routes</span></div><div class="nodes">${nb('api')}</div></div>
+  <div class="connector"><span>SQL · embeddings · speech</span></div>
+  <div class="layer"><div class="lh"><span class="name">💾 Data &amp; services</span><span class="tag good">₹0</span></div><div class="nodes">${nb('db')}${nb('emb')}${nb('stt')}${nb('sched')}</div></div>
   <div class="connector"><span>outbound</span></div>
-  <div class="layer"><div class="lh"><span class="name">☁️ External · free tiers</span><span class="tag good">₹0</span></div><div class="nodes">${nb('llm')}${nb('lf')}${nb('n8n')}</div></div>`;
+  <div class="layer"><div class="lh"><span class="name">☁️ External · free tiers + GCP credits</span><span class="tag good">₹0</span></div><div class="nodes">${nb('llm')}${nb('lf')}${nb('n8n')}</div></div>`;
 function showNode(id) {
   const n = N[id];
   document.querySelectorAll('.node').forEach(b => b.classList.toggle('sel', b.dataset.id === id));
@@ -641,12 +643,12 @@ showNode('gate');
 /* ---------- flows ---------- */
 const FLOWS = [
   {id: 'routine', tab: '✅ Routine · auto-resolved', lang: 'Marathi voice note · Loha taluka', quote: '“आमच्या गल्लीत पाइपलाइन फुटली आहे, तीन दिवसांपासून पाणी वाया जात आहे.”', gloss: '(“The pipeline in our lane has burst; water has been going to waste for three days.”)', steps: [
-    ['Speech-to-Text', 'Transcribed (mr)', 'faster-whisper returns Marathi text with the language detected.'],
+    ['Speech-to-Text', 'Transcribed (mr)', 'Google Chirp 3 (mr-IN, Mumbai region) returns Marathi text to the input box; the citizen checks it and sends.'],
     ['Intake ①', 'Draft built, one question asked', 'C003 Water Supply → Pipeline leakage · urgency high · missing: locality → asks “Which village or landmark?” → citizen answers and confirms the card.'],
     ['Policy Gate ②', 'AUTO_ALLOWED', '<code>sensitive=False</code>, <code>auto_resolution_allowed=True</code>, confidence 0.91 ≥ 0.80. Rule logged: <code>C003.auto_resolution_allowed</code>.', 'ok'],
     ['RAG ③', '5 similar past cases', 'Similar leakage cases (with IDs) show the Water Supply Dept usually resolves in about 2–4 days. Shown as evidence only.'],
     ['Duplicate ④', 'No duplicate', 'No similar open grievance in Loha within 7 days.'],
-    ['Action ⑥', 'Assigned + work order + notified', '<code>PATCH /api/grievances/{id}/assign</code> → D002 · <code>POST /api/work-orders</code> → <code>MOCK-WEBHOOK-D002</code> (n8n) · citizen gets their reference number by Telegram / email.'],
+    ['Action ⑥', 'Assigned + work order + notified', '<code>PATCH /api/grievances/{id}/assign</code> → D002 · <code>POST /api/work-orders</code> → <code>MOCK-WEBHOOK-D002</code> (signed webhook) · citizen gets their reference number in-app / by email.'],
     ['SLA ⑦', 'Tracked', 'Due in 3 days; the risk score stays below 0.6, so no alert.'],
     ['Resolution ⑧', 'Closed by AI after citizen confirms', 'The department marks it done → citizen confirms “fixed” → <code>Closed</code>, <code>actor=AI_SYSTEM</code>. The whole chain is visible in one Langfuse trace.', 'ok'],
   ]},
@@ -660,7 +662,7 @@ const FLOWS = [
   ]},
   {id: 'dup', tab: '🧩 Duplicate + SLA escalation', lang: '3 citizens · Kinwat · within 2 days', quote: '“Drain near the bus stand is blocked, water on the road.” · “गटार तुंबले आहे…” · “नाली जाम है, बदबू आ रही है।”', gloss: '(the same blocked drain, reported in English, Marathi and Hindi)', steps: [
     ['Intake ①', '3 separate grievances', 'All three are classified as C008 Drainage and Flooding → Blocked drainage, and each gets its own reference number.'],
-    ['Duplicate ④', 'Incident group suggested', 'Multilingual embeddings match all three (cosine ≥ 0.82), same taluka, within 7 days → LLM check “same incident? yes” → group INC-031 suggested to the officer. Nothing is merged or deleted.'],
+    ['Duplicate ④', 'Incident group suggested', 'Same taluka, within 7 days (SQL), then Gemini embeddings match all three across languages (cosine ≥ 0.889) → LLM check “same incident? yes” → group INC-031 suggested to the officer. Nothing is merged or deleted.'],
     ['Triage ⑤', 'Priority raised', 'More people affected (3 reports + public road) raises the priority score, using the formula rather than a raw count.'],
     ['Action ⑥', 'One work order, three updates', 'One work order to D003 Sanitation for the incident; each citizen gets their own status updates.'],
     ['SLA ⑦', 'Breach predicted early', 'SLA is 2 days and drainage cases historically miss their SLA about 89% of the time → risk 0.78 → <b>escalation alert</b> to the supervisor before the deadline, sent through the webhook.', 'warn'],
@@ -680,24 +682,24 @@ showFlow('routine');
 
 /* ---------- stack ---------- */
 const STACK = [
-  ['LLM', 'Gemini free tier', 'Good Marathi/Hindi, tool calling, JSON output. Fallbacks: Groq free tier → Ollama local. Optional: Vertex on GCP credits.'],
-  ['LLM gateway', 'LiteLLM', 'One API for all providers, automatic fallback on 429, built-in Langfuse callback.'],
+  ['LLM', 'Gemini 2.5 Flash → Groq', 'Gemini: good Marathi/Hindi, tool calling, JSON output. Groq llama-3.3-70b on 429 or error. Vertex Gemini on GCP credits for judging; Ollama only if added for offline work.'],
+  ['LLM client', 'Own httpx client', 'OpenAI-compatible calls to each provider, fallback in order of LLM_ORDER, model recorded in every audit row. LiteLLM dropped (large install).'],
   ['Backend', 'FastAPI + Pydantic', 'Mock API with auto-generated OpenAPI docs, in the same language as the agents.'],
-  ['Database', 'PostgreSQL + pgvector', 'Relational data, vectors, and time/location filters in one SQL query. Docker.'],
-  ['Embeddings', 'multilingual-e5-small (local)', 'Multilingual: Marathi, Hindi and English share one vector space.'],
-  ['Speech-to-text', 'faster-whisper', 'Runs on the RTX 3050. Fallback: browser Web Speech API.'],
+  ['Database + vectors', 'Supabase · pgvector', 'Relational data, both vector columns and the time/location filters in one SQL query. Mumbai region for the hosted DB; local Supabase / Docker offline.'],
+  ['Embeddings', 'Gemini embedding + e5 fallback', 'Measured: 80% vs 61% category vote, 80% vs 33% in Marathi. Both vectors stored; never compared across models. bge-m3 / Cloudflare dropped.'],
+  ['Speech-to-text', 'Google Chirp 3', 'Speech-to-Text v2 in asia-south1 on GCP credits; same result in every browser. Fallback: browser Web Speech API.'],
   ['Observability', 'Langfuse Cloud (Hobby)', 'Mandatory public trace link. @observe on every agent.'],
-  ['Automation', 'n8n (self-hosted)', 'Named in the PS. One webhook per MOCK-WEBHOOK-Dxxx.'],
-  ['Notifications', 'Mailpit · Gmail · Telegram', 'Email and chat updates at no cost. Twilio WhatsApp sandbox only if it stays free.'],
-  ['Frontend', 'React + Vite + Tailwind', 'shadcn/ui components, TanStack Query, Recharts.'],
-  ['Maps (bonus)', 'Leaflet + OpenStreetMap', 'Taluka-level hotspots; no exact citizen locations.'],
-  ['Run / deploy', 'Docker Compose, locally', 'Judges need only the repo, trace link and video. Cloudflare Tunnel for a live URL.'],
+  ['Automation', 'Signed webhooks · n8n optional', 'One webhook per MOCK-WEBHOOK-Dxxx, HMAC-signed and retried. Built-in receiver works offline; n8n (named in the PS) for a visual demo.'],
+  ['Notifications', 'In-app · Mailpit / Gmail', 'Every update stored in-app on the tracking page; email over SMTP when configured; WhatsApp simulated.'],
+  ['Frontend', 'React + Vite + TypeScript', 'Plain CSS, no UI kit. The API serves the built app, so one process runs everything.'],
+  ['Maps (bonus)', 'SVG hotspot map', 'Approximate taluka positions, no tile service; no exact citizen locations.'],
+  ['Run / deploy', 'Laptop · Docker optional', 'Judges need the repo, trace link and video. A backup live URL: Cloud Run on credits or a Cloudflare Tunnel.'],
 ];
 STACK.forEach(([l, p, w]) => $('#stackGrid').appendChild(el('div', {class: 'card item'}, `<div class="top"><span class="layer-n">${l}</span><span class="free">₹0</span></div><div class="pick">${p}</div><div class="why">${w}</div>`)));
 
 /* ---------- API ---------- */
 const OFFICIAL = [['GET', '/api/categories', 'Category master + policy flags'], ['GET', '/api/departments', 'Department directory'], ['GET', '/api/grievances/history', 'Search history (RAG, ?q=&k=5)'], ['POST', '/api/grievances', 'Create a grievance'], ['PATCH', '/api/grievances/{id}/assign', 'Department / assignee'], ['PATCH', '/api/grievances/{id}/status', 'Status + audit record'], ['POST', '/api/work-orders', 'Mock department work order'], ['GET', '/api/audit-logs', 'AI_SYSTEM + human actions']];
-const EXTRA = [['GET', '/api/grievances/{id}', 'Citizen tracking'], ['POST', '/api/grievances/{id}/confirm', 'Citizen confirms resolution'], ['POST', '/api/grievances/{id}/dispute', 'Dispute → automatic reopen'], ['GET', '/api/incident-groups', 'Duplicate groups'], ['POST', '/api/incident-groups/{id}/confirm', 'Officer confirms a group'], ['GET', '/api/alerts', 'SLA / escalation / recurrence'], ['POST', '/api/notifications', 'Email / Telegram updates'], ['POST', '/api/chat', 'Intake chat (SSE stream)'], ['POST', '/api/voice/transcribe', 'Voice → text']];
+const EXTRA = [['GET', '/api/grievances/{id}', 'Citizen tracking'], ['POST', '/api/grievances/{id}/confirm', 'Citizen confirms resolution'], ['POST', '/api/grievances/{id}/dispute', 'Dispute → automatic reopen'], ['GET', '/api/incident-groups', 'Duplicate groups'], ['POST', '/api/incident-groups/{id}/confirm', 'Officer confirms a group'], ['GET', '/api/alerts', 'SLA / escalation / recurrence'], ['POST', '/api/notifications', 'Email / Telegram updates'], ['POST', '/api/chat', 'Intake chat (SSE stream)'], ['GET', '/api/voice/config', 'Which voice mode is on'], ['POST', '/api/voice/transcribe?lang=mr|hi|en', 'Voice → text (Chirp 3)'], ['GET', '/api/health', 'Models, embeddings, voice, DB status']];
 const apiRows = rows => '<tr><th>Method</th><th>Route</th><th>Purpose</th></tr>' + rows.map(([m, r, p]) => `<tr><td><span class="tag ${m === 'GET' ? 'accent' : m === 'POST' ? 'good' : 'violet'}">${m}</span></td><td class="mono">${esc(r)}</td><td class="muted">${p}</td></tr>`).join('');
 $('#apiOfficial').innerHTML = apiRows(OFFICIAL); $('#apiExtra').innerHTML = apiRows(EXTRA);
 
@@ -711,6 +713,7 @@ const RULES = [
   ['No fabricated truths', 'ETHICS', 'AI summaries, risk scores and image checks are not verified facts.', 'Every AI output carries a “🤖 AI suggestion · confidence 0.87” badge.'],
   ['Human for uncertainty', 'POLICY', 'Keep human review for sensitive, uncertain or low-confidence cases.', 'Confidence below 0.80 or an unclear category goes to HUMAN_REVIEW.'],
   ['Privacy', 'SECURITY', 'No personal identifiers or precise locations on public dashboards.', 'PII is stored separately and masked for identity-hiding cases; maps show taluka level only.'],
+  ['DPDP Act 2023 data minimisation', 'PRIVACY', 'Collect and share only what the purpose needs; keep it only as long as needed; few data processors.', 'Phone numbers, e-mail, Aadhaar, PAN and names are redacted before any LLM call or trace. Closed cases are anonymised after RETENTION_DAYS. Main processors: Google (LLM, embeddings, voice; Mumbai region where offered) and Supabase (Mumbai); Groq sees the redacted text only on fallback. Voice audio is not stored.'],
   ['Prompt-injection defence', 'SECURITY', 'Not in the PS, but critical for an agent that reads untrusted text.', 'Complaint text is always treated as data. Policy is never decided by the LLM.'],
 ];
 RULES.forEach(([t, s, r, m, c]) => $('#rulesGrid').appendChild(el('div', {class: 'card rule' + (c ? ' c' : '')}, `<span class="tag sev ${c ? 'crit' : ''}">${s}</span><h3>${t}</h3><p class="muted small" style="margin:4px 0 10px">${r}</p><div class="small"><b>How we enforce it:</b> ${m}</div>`)));
@@ -720,9 +723,9 @@ const RUBRIC = [
   ['Real-world problem understanding', 20, 'Stakeholder analysis, data insights (SLA misses, dissatisfaction), Nanded-specific multilingual design.'],
   ['Technical quality & working agentic implementation', 20, 'End-to-end pipeline with real tool calls against our own API; tests for the policy gate.'],
   ['Innovation and appropriate AI use', 15, 'LLM only where it adds value; code for policy; multilingual RAG; predictive SLA.'],
-  ['Feasibility and integration potential', 15, 'Standard REST API, webhooks via n8n, Docker; runs for ₹0.'],
+  ['Feasibility and integration potential', 15, 'Standard REST API, signed webhooks (n8n optional), Supabase Postgres; one env switch for online/offline; runs for ₹0.'],
   ['Security, privacy and responsible AI', 10, 'Two layers of protection, PII masking, injection defence, no reject tool.'],
-  ['Accessibility and inclusion (language, voice)', 10, 'Voice in Marathi and Hindi, replies read aloud, simple chat interface.'],
+  ['Accessibility and inclusion (language, voice)', 10, 'Voice in Marathi and Hindi via Chirp 3, replies read aloud, simple chat interface.'],
   ['Observability, traceability and demo quality', 10, 'One Langfuse trace per grievance, audit rows linked to traces, a tight 3-scenario video.'],
 ];
 bars('#chartRubric', RUBRIC.map(([l, v, how]) => ({l, v, tip: `<b>${esc(l)}</b> · ${v}%<br>${esc(how)}`})), {max: 20, suffix: '%'});
@@ -730,11 +733,11 @@ $('#tblRubric').innerHTML = '<tr><th>Criterion</th><th class="num">Weight</th><t
 
 /* ---------- plan ---------- */
 const PHASES = [
-  ['Foundation', 'Docker Compose, Postgres + pgvector, seed CSVs + embeddings, mock API, audit log, Langfuse wired up.', ''],
+  ['Foundation', 'Supabase / Postgres + pgvector, seed CSVs + both embeddings, mock API, audit log, Langfuse wired up.', ''],
   ['Core pipeline', 'Intake → Gate → RAG → Action (text only), citizen chat, basic officer queue.', 'Demo scenarios 1 + 2 ✓'],
   ['Intelligence', 'Duplicate grouping, priority formula, SLA predictor, alerts in the admin view.', 'Demo scenario 3 ✓'],
-  ['Lifecycle', 'Confirm / dispute loop, n8n webhooks, email + Telegram notifications.', ''],
-  ['Inclusion', 'Voice in mr / hi, read-aloud replies, then bonuses: map, image check.', ''],
+  ['Lifecycle', 'Confirm / dispute loop, signed department webhooks, in-app + email notifications.', ''],
+  ['Inclusion', 'Voice in mr / hi (Chirp 3), read-aloud replies, then bonuses: map, image check.', ''],
   ['Submit', 'README, public trace links, record the 2–5 minute video.', 'Ready to submit ✓'],
 ];
 PHASES.forEach(([t, p, m], i) => $('#phases').appendChild(el('div', {class: 'phase'}, `<div class="pn">PHASE ${i + 1}</div><h3>${t}</h3><p>${p}</p>${m ? `<div class="mile">${m}</div>` : ''}`)));
